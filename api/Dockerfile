@@ -12,5 +12,5 @@ COPY . .
 
 ENV PYTHONPATH=/app
 
-RUN chmod +x entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
 CMD ["./entrypoint.sh"]

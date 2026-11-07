@@ -36,5 +36,5 @@
 - [x] 构建通过 — vite build 成功；pytest 15 passed
 
 ## 收尾
-- [ ] 验收清单 → docs/ACCEPTANCE.md
-- [ ] README.md
+- [x] 验收清单 → docs/ACCEPTANCE.md
+- [x] README.md

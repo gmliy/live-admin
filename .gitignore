@@ -8,3 +8,6 @@ dist/
 .pytest_cache/
 htmlcov/
 pgdata/
+DouyinLiveRecorder/config/
+DouyinLiveRecorder/downloads/
+DouyinLiveRecorder/.venv/

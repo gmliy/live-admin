@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     r2_region: str = "auto"
 
     default_storage_policy: str = "both"
+    disk_high_watermark_gb: float = 50.0
+    disk_low_watermark_gb: float = 40.0
 
 
 @lru_cache

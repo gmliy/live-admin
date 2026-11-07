@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     login_rate_limit_per_minute: int = 10
 
     seal_idle_seconds: int = 60
+    scan_interval_seconds: int = 10
 
 
 @lru_cache

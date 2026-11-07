@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.lifespan import lifespan
-from app.routers import auth, streamers
+from app.routers import auth, events, files, streamers, tasks
 
 app = FastAPI(title="Live Admin API", version="0.2.0", lifespan=lifespan)
 
@@ -19,6 +19,9 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(streamers.router)
+app.include_router(tasks.router)
+app.include_router(files.router)
+app.include_router(events.router)
 
 
 @app.get("/health")

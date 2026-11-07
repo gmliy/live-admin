@@ -9,10 +9,10 @@
 - [x] pytest 跑通 — 1 passed；docker compose config 校验通过
 
 ## M2 后端核心
-- [ ] SQLAlchemy 模型 + Alembic 迁移
-- [ ] streamer CRUD API
-- [ ] ExternalProcessAdapter（URL_config.ini）
-- [ ] JWT 登录
+- [x] SQLAlchemy 模型 + Alembic 迁移
+- [x] streamer CRUD API
+- [x] ExternalProcessAdapter（URL_config.ini）
+- [x] JWT 登录 — pytest 7 passed
 
 ## M3 文件扫描器
 - [ ] 封口判定（60s 无增长）入库

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_db
 from app.models import RecordingFile, User
 from app.security import get_current_user
+from app.services.r2 import get_s3_client, object_key_for_file
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -81,3 +82,25 @@ async def stream_file(
                 yield chunk
 
     return StreamingResponse(iterfile(), media_type="video/mp2t")
+
+
+@router.get("/{file_id}/presign")
+async def presign_r2(
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+    expires_in: int = Query(3600, ge=60, le=86400),
+):
+    rec = await db.get(RecordingFile, file_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Not found")
+    client, bucket = get_s3_client()
+    if not client or not bucket:
+        raise HTTPException(status_code=503, detail="R2 not configured")
+    key = object_key_for_file(rec.id, Path(rec.path).name)
+    url = client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": bucket, "Key": key},
+        ExpiresIn=expires_in,
+    )
+    return {"url": url, "expires_in": expires_in}

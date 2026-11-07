@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.models import RecordingFile, Streamer
 from app.models.entities import StorageLocation
 from app.services.events import publish
+from app.services.upload import enqueue_upload
 
 # path -> (last_size, last_change_monotonic)
 _watching: dict[str, tuple[int, float]] = {}
@@ -88,6 +89,7 @@ async def ingest_sealed_files(db: AsyncSession) -> int:
         await db.flush()
         known.add(rel)
         ingested += 1
+        await enqueue_upload(db, rec.id)
         await publish(
             "file.sealed",
             {"file_id": rec.id, "streamer_id": streamer.id, "path": rel, "size_bytes": rec.size_bytes},

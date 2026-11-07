@@ -26,6 +26,18 @@ class Settings(BaseSettings):
     seal_idle_seconds: int = 60
     scan_interval_seconds: int = 10
 
+    upload_concurrency: int = 2
+    upload_rate_limit_mbps: float = 10.0
+    upload_max_retries: int = 5
+
+    r2_endpoint_url: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_bucket_name: str = ""
+    r2_region: str = "auto"
+
+    default_storage_policy: str = "both"
+
 
 @lru_cache
 def get_settings() -> Settings:

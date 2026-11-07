@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-liveadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-liveadmin}
+      POSTGRES_DB: ${POSTGRES_DB:-liveadmin}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-liveadmin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./api
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveadmin}:${POSTGRES_PASSWORD:-liveadmin}@postgres:5432/${POSTGRES_DB:-liveadmin}
+    volumes:
+      - recordings:/data/recordings
+      - ./DouyinLiveRecorder:/recorder:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveadmin}:${POSTGRES_PASSWORD:-liveadmin}@postgres:5432/${POSTGRES_DB:-liveadmin}
+    volumes:
+      - recordings:/data/recordings
+      - ./DouyinLiveRecorder:/recorder
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  recorder:
+    build:
+      context: .
+      dockerfile: recorder/Dockerfile
+    env_file: .env
+    environment:
+      RECORDINGS_DIR: /data/recordings
+      RECORDER_CONFIG_PATH: /recorder/config/URL_config.ini
+      FAKE_RECORDER: ${FAKE_RECORDER:-1}
+    volumes:
+      - recordings:/data/recordings
+      - ./DouyinLiveRecorder:/recorder
+    profiles:
+      - full
+
+  web:
+    build:
+      context: ./web
+    expose:
+      - "80"
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+    profiles:
+      - full
+
+volumes:
+  pgdata:
+  recordings:
+  caddy_data:
+  caddy_config:

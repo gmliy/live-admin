@@ -1,0 +1,10 @@
+.venv/
+downloads/
+__pycache__/
+.env
+node_modules/
+dist/
+*.pyc
+.pytest_cache/
+htmlcov/
+pgdata/

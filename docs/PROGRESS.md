@@ -35,6 +35,18 @@
 - [x] 深色/浅色主题
 - [x] 构建通过 — vite build 成功；pytest 15 passed
 
+## M7 文件库修复（2026-11-07）
+- [x] 扫描器支持 `.mp4` 等成品格式；streamer 可空入库；ts/mp4 去重
+- [x] `POST /files/rescan`、`GET /system/stats` 扫描遥测
+- [x] 前端文件库：立即扫描、空状态、下载/复制/预览/删记录
+- [x] 停止录制 `agent_configured=false` 友好提示
+- [x] pytest 30 passed；docs/FILES_DEBUG.md
+
+## M8 移动端（2026-11-07）
+- [x] Layout：手机顶栏 + Sheet + 底栏 5 项；safe-area
+- [x] 关键页卡片列表；Vitest 三视口 overflow 冒烟（无 Playwright）
+- [x] docs/MOBILE.md
+
 ## 收尾
 - [x] 验收清单 → docs/ACCEPTANCE.md
 - [x] README.md

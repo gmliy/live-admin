@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     disk_high_watermark_gb: float = 50.0
     disk_low_watermark_gb: float = 40.0
 
+    download_signing_key: str = ""
+    public_download_base_url: str = "https://s.gitxx.xyz"
+    download_link_ttl_hours: int = 24
+
+    host_agent_url: str = ""
+    host_agent_token: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

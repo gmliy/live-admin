@@ -25,17 +25,17 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center">
+    <div className="min-h-screen flex items-center justify-center p-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <form onSubmit={onSubmit} className="w-full max-w-sm border border-border rounded-lg p-6 bg-card space-y-4">
         <h1 className="text-xl font-semibold">Live Admin 登录</h1>
         <input
-          className="w-full border border-border rounded-md px-3 py-2 bg-background"
+          className="w-full border border-border rounded-md px-3 py-3 min-h-11 bg-background"
           placeholder="用户名"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
         />
         <input
-          className="w-full border border-border rounded-md px-3 py-2 bg-background"
+          className="w-full border border-border rounded-md px-3 py-3 min-h-11 bg-background"
           type="password"
           placeholder="密码"
           value={password}

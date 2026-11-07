@@ -86,7 +86,7 @@ class RecordingFile(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task_id: Mapped[int | None] = mapped_column(ForeignKey("recording_tasks.id"), nullable=True, index=True)
-    streamer_id: Mapped[int] = mapped_column(ForeignKey("streamers.id"), index=True)
+    streamer_id: Mapped[int | None] = mapped_column(ForeignKey("streamers.id"), nullable=True, index=True)
     path: Mapped[str] = mapped_column(String(1024))
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)

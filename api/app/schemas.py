@@ -44,3 +44,15 @@ class StreamerOut(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class StopDetail(BaseModel):
+    ok: bool
+    phase: str
+    message: str
+    ingested_files: int = 0
+    agent_configured: bool = True
+
+
+class StreamerStopOut(StreamerOut):
+    stop: StopDetail

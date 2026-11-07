@@ -1,0 +1,49 @@
+"""In-process scanner telemetry (api + worker)."""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+
+logger = logging.getLogger("live_admin.scanner")
+
+
+@dataclass
+class ScannerState:
+    last_run: datetime | None = None
+    last_error: str | None = None
+    last_ingested: int = 0
+    recordings_dir: str = ""
+
+
+state = ScannerState()
+
+
+def count_media_files_on_disk() -> int:
+    from app.services.scanner import MEDIA_EXTENSIONS, iter_media_paths
+
+    root = get_settings().recordings_dir
+    return sum(1 for _ in iter_media_paths(root))
+
+
+async def run_full_scan(db: AsyncSession) -> int:
+    from app.services.scanner import ingest_sealed_files
+
+    settings = get_settings()
+    state.recordings_dir = settings.recordings_dir
+    try:
+        n = await ingest_sealed_files(db)
+        state.last_run = datetime.now(timezone.utc)
+        state.last_error = None
+        state.last_ingested = n
+        logger.info("scan finished ingested=%d dir=%s", n, settings.recordings_dir)
+        return n
+    except Exception as exc:
+        state.last_error = str(exc)[:500]
+        state.last_run = datetime.now(timezone.utc)
+        logger.exception("scan failed: %s", exc)
+        raise

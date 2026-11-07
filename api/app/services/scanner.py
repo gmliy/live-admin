@@ -1,5 +1,5 @@
 import hashlib
-import os
+import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,12 +13,25 @@ from app.models.entities import StorageLocation
 from app.services.events import publish
 from app.services.upload import enqueue_upload
 
-# path -> (last_size, last_change_monotonic)
+logger = logging.getLogger("live_admin.scanner")
+
+MEDIA_EXTENSIONS = frozenset({".ts", ".mp4", ".mkv", ".flv", ".m4a"})
+FINALIZED_EXTENSIONS = frozenset({".mp4", ".mkv", ".flv", ".m4a"})
+
 _watching: dict[str, tuple[int, float]] = {}
 
 
 def clear_watch_state() -> None:
     _watching.clear()
+
+
+def iter_media_paths(recordings_dir: str):
+    root = Path(recordings_dir)
+    if not root.exists():
+        return
+    for path in root.rglob("*"):
+        if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS:
+            yield path
 
 
 def _sha256(path: Path) -> str:
@@ -30,17 +43,21 @@ def _sha256(path: Path) -> str:
 
 
 def _match_streamer(streamers: list[Streamer], path: Path) -> Streamer | None:
-    """Match host DouyinLiveRecorder layout, e.g. downloads/抖音直播/主播名/xxx.ts"""
-    parts = path.parts
     parent = path.parent.name
     for s in streamers:
-        if s.name == parent or s.name in parts or s.name in path.name:
+        if s.name == parent or s.name in path.parts or s.name in path.name:
             return s
     return None
 
 
+def _skip_ts_if_mp4_sibling(path: Path) -> bool:
+    if path.suffix.lower() != ".ts":
+        return False
+    mp4 = path.with_suffix(".mp4")
+    return mp4.is_file()
+
+
 def scan_growth(path: Path, seal_idle: float) -> bool:
-    """Return True if file is sealed (idle long enough). Updates watch state."""
     key = str(path.resolve())
     try:
         st = path.stat()
@@ -53,16 +70,92 @@ def scan_growth(path: Path, seal_idle: float) -> bool:
     if prev is None or prev[0] != size:
         _watching[key] = (size, now)
         return False
-    last_change = prev[1]
-    if now - last_change >= seal_idle:
+    if now - prev[1] >= seal_idle:
         return True
     return False
+
+
+def is_sealed_for_ingest(path: Path, seal_idle: float) -> bool:
+    ext = path.suffix.lower()
+    if _skip_ts_if_mp4_sibling(path):
+        return False
+    if ext in FINALIZED_EXTENSIONS:
+        try:
+            st = path.stat()
+        except OSError:
+            return False
+        return st.st_size > 0
+    return scan_growth(path, seal_idle)
+
+
+async def _ingest_one(
+    db: AsyncSession,
+    path: Path,
+    streamers: list[Streamer],
+    known: set[str],
+) -> bool:
+    rel = str(path.resolve())
+    if rel in known:
+        return False
+    streamer = _match_streamer(streamers, path)
+    checksum = _sha256(path)
+    rec = RecordingFile(
+        streamer_id=streamer.id if streamer else None,
+        path=rel,
+        size_bytes=path.stat().st_size,
+        storage_location=StorageLocation.local,
+        checksum_sha256=checksum,
+        sealed=True,
+        sealed_at=datetime.now(timezone.utc),
+    )
+    db.add(rec)
+    await db.flush()
+    known.add(rel)
+    await enqueue_upload(db, rec.id)
+    await publish(
+        "file.sealed",
+        {
+            "file_id": rec.id,
+            "streamer_id": streamer.id if streamer else None,
+            "path": rel,
+            "size_bytes": rec.size_bytes,
+        },
+    )
+    return True
+
+
+async def ingest_paths(db: AsyncSession, paths: list[str]) -> int:
+    settings = get_settings()
+    root = Path(settings.recordings_dir).resolve()
+    result = await db.execute(select(Streamer))
+    streamers = list(result.scalars().all())
+    existing = await db.execute(select(RecordingFile.path))
+    known = {row[0] for row in existing.all()}
+    ingested = 0
+    for raw in paths:
+        p = Path(raw)
+        if not p.is_absolute():
+            p = (root / p).resolve()
+        else:
+            p = p.resolve()
+        try:
+            p.relative_to(root)
+        except ValueError:
+            continue
+        if not p.is_file() or str(p) in known:
+            continue
+        if await _ingest_one(db, p, streamers, known):
+            ingested += 1
+    if ingested:
+        await db.commit()
+    return ingested
 
 
 async def ingest_sealed_files(db: AsyncSession) -> int:
     settings = get_settings()
     root = Path(settings.recordings_dir)
     if not root.exists():
+        logger.warning("recordings dir missing: %s", root)
         return 0
     seal_idle = float(settings.seal_idle_seconds)
     result = await db.execute(select(Streamer))
@@ -70,36 +163,15 @@ async def ingest_sealed_files(db: AsyncSession) -> int:
     existing = await db.execute(select(RecordingFile.path))
     known = {row[0] for row in existing.all()}
     ingested = 0
-    for path in root.rglob("*.ts"):
-        if not path.is_file():
+    for path in iter_media_paths(str(root)):
+        if not is_sealed_for_ingest(path, seal_idle):
             continue
-        rel = str(path.resolve())
-        if rel in known:
-            continue
-        if not scan_growth(path, seal_idle):
-            continue
-        streamer = _match_streamer(streamers, path)
-        if not streamer:
-            continue
-        checksum = _sha256(path)
-        rec = RecordingFile(
-            streamer_id=streamer.id,
-            path=rel,
-            size_bytes=path.stat().st_size,
-            storage_location=StorageLocation.local,
-            checksum_sha256=checksum,
-            sealed=True,
-            sealed_at=datetime.now(timezone.utc),
-        )
-        db.add(rec)
-        await db.flush()
-        known.add(rel)
-        ingested += 1
-        await enqueue_upload(db, rec.id)
-        await publish(
-            "file.sealed",
-            {"file_id": rec.id, "streamer_id": streamer.id, "path": rel, "size_bytes": rec.size_bytes},
-        )
+        try:
+            if await _ingest_one(db, path, streamers, known):
+                ingested += 1
+        except Exception:
+            logger.exception("ingest failed for %s", path.name)
+            raise
     if ingested:
         await db.commit()
     return ingested

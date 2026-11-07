@@ -86,11 +86,22 @@ cd web && npm install && npm run dev
 
 ```bash
 cd api && pytest -q
-cd web && npm run build
+cd web && npm run build && npm test   # Vitest 视口溢出冒烟
 docker compose config
 ```
 
-集成测试使用假录制器逻辑（向 `RECORDINGS_DIR` 写 `.ts`），不访问抖音/快手。
+集成测试使用假录制器逻辑（向 `RECORDINGS_DIR` 写 `.ts` / `.mp4`），不访问抖音/快手。
+
+## 文件库与扫描
+
+- Worker 周期性扫描 `RECORDINGS_DIR`（默认 10s），识别 `.ts/.mp4/.mkv/.flv/.m4a`；DouyinLiveRecorder 转封装后的 `.mp4` 会直接入库；同名 `.mp4` 存在时跳过 `.ts`。
+- 无法关联主播时仍入库（`streamer_id` 可空）。排查记录见 [docs/FILES_DEBUG.md](docs/FILES_DEBUG.md)。
+- 文件库页可「立即扫描」；仪表盘展示 `scanner_last_run` / `recordings_dir_file_count`。
+- 下载使用 `POST /files/{id}/download-link` 返回短期签名 URL。
+
+## 移动端
+
+手机优先响应式布局（顶栏 + 底部导航、表格改卡片）。说明与验证范围见 [docs/MOBILE.md](docs/MOBILE.md)。
 
 ## 常见问题
 

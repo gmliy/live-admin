@@ -1,17 +1,78 @@
-import os
+import time
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.db import get_db
 from app.models import RecordingFile, User
-from app.security import get_current_user
+from app.security import get_current_user, optional_current_user
+from app.services.download_sign import build_public_download_url, expires_at_iso, verify_download
+from app.services.file_serve import file_download_response, resolve_recording_path
 from app.services.r2 import get_s3_client, object_key_for_file
+from app.services.scanner_state import count_media_files_on_disk, run_full_scan, state as scanner_state
 
 router = APIRouter(prefix="/files", tags=["files"])
+
+
+class DownloadLinkIn(BaseModel):
+    ttl_hours: int = Field(default=24, ge=1, le=168)
+
+
+class DownloadLinkOut(BaseModel):
+    url: str
+    expires_at: str
+
+
+class RescanOut(BaseModel):
+    ingested: int
+    scanner_last_run: str | None
+    scanner_last_error: str | None
+    recordings_dir: str
+    recordings_dir_file_count: int
+
+
+@router.get("/scanner-status")
+async def scanner_status(_: User = Depends(get_current_user)):
+    s = scanner_state
+    return {
+        "scanner_last_run": s.last_run.isoformat() if s.last_run else None,
+        "scanner_last_error": s.last_error,
+        "recordings_dir": s.recordings_dir or get_settings().recordings_dir,
+        "recordings_dir_file_count": count_media_files_on_disk(),
+    }
+
+
+@router.post("/rescan", response_model=RescanOut)
+async def rescan_files(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    n = await run_full_scan(db)
+    return RescanOut(
+        ingested=n,
+        scanner_last_run=scanner_state.last_run.isoformat() if scanner_state.last_run else None,
+        scanner_last_error=scanner_state.last_error,
+        recordings_dir=scanner_state.recordings_dir or get_settings().recordings_dir,
+        recordings_dir_file_count=count_media_files_on_disk(),
+    )
+
+
+@router.delete("/{file_id}")
+async def delete_file_record(
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    rec = await db.get(RecordingFile, file_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Not found")
+    await db.delete(rec)
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("")
@@ -32,7 +93,8 @@ async def list_files(
         {
             "id": f.id,
             "streamer_id": f.streamer_id,
-            "path": f.path,
+            "display_name": Path(f.path).name,
+            "path": Path(f.path).name,
             "size_bytes": f.size_bytes,
             "storage_location": f.storage_location.value,
             "checksum_sha256": f.checksum_sha256,
@@ -44,44 +106,56 @@ async def list_files(
     ]
 
 
-@router.get("/{file_id}/download")
-async def download_file(
+@router.post("/{file_id}/download-link", response_model=DownloadLinkOut)
+async def create_download_link(
     file_id: int,
+    body: DownloadLinkIn,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     rec = await db.get(RecordingFile, file_id)
     if not rec or not rec.sealed:
         raise HTTPException(status_code=404, detail="File not available")
-    path = Path(rec.path)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="File missing on disk")
-    return FileResponse(
-        path,
-        media_type="video/mp2t",
-        filename=path.name,
-    )
+    resolve_recording_path(rec.path)
+    exp = int(time.time()) + body.ttl_hours * 3600
+    url = build_public_download_url(file_id, exp)
+    return DownloadLinkOut(url=url, expires_at=expires_at_iso(exp))
+
+
+@router.get("/{file_id}/download")
+async def download_file(
+    file_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    exp: int | None = Query(None),
+    sig: str | None = Query(None),
+    user: User | None = Depends(optional_current_user),
+):
+    if user is None:
+        if exp is None or not sig:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+        if not verify_download(file_id, exp, sig):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired link")
+
+    rec = await db.get(RecordingFile, file_id)
+    if not rec or not rec.sealed:
+        raise HTTPException(status_code=404, detail="File not available")
+    path = resolve_recording_path(rec.path)
+    return file_download_response(path, request)
 
 
 @router.get("/{file_id}/stream")
 async def stream_file(
     file_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
     rec = await db.get(RecordingFile, file_id)
     if not rec or not rec.sealed:
         raise HTTPException(status_code=404, detail="File not available")
-    path = Path(rec.path)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="File missing on disk")
-
-    def iterfile():
-        with path.open("rb") as f:
-            while chunk := f.read(1024 * 512):
-                yield chunk
-
-    return StreamingResponse(iterfile(), media_type="video/mp2t")
+    path = resolve_recording_path(rec.path)
+    return file_download_response(path, request)
 
 
 @router.get("/{file_id}/presign")

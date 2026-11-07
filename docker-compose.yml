@@ -17,6 +17,8 @@ services:
     build:
       context: ./api
     env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveadmin}:${POSTGRES_PASSWORD:-liveadmin}@postgres:5432/${POSTGRES_DB:-liveadmin}
       RECORDER_CONFIG_PATH: /recorder/config/URL_config.ini

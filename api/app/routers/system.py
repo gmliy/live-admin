@@ -10,6 +10,7 @@ from app.db import get_db
 from app.models import RecordingFile, Streamer, UploadJob, User
 from app.models.entities import UploadStatus
 from app.security import get_current_user
+from app.services.scanner_state import count_media_files_on_disk, state as scanner_state
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -30,6 +31,7 @@ async def system_stats(
     uploads_failed = await db.scalar(
         select(func.count()).select_from(UploadJob).where(UploadJob.status == UploadStatus.failed)
     )
+    s = scanner_state
     return {
         "disk_total_bytes": disk.total,
         "disk_used_bytes": disk.used,
@@ -38,4 +40,8 @@ async def system_stats(
         "files": files or 0,
         "uploads_pending": uploads_pending or 0,
         "uploads_failed": uploads_failed or 0,
+        "scanner_last_run": s.last_run.isoformat() if s.last_run else None,
+        "scanner_last_error": s.last_error,
+        "recordings_dir_file_count": count_media_files_on_disk(),
+        "recordings_dir": str(root) if root.exists() else settings.recordings_dir,
     }

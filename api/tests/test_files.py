@@ -4,11 +4,16 @@ from app.models.entities import Platform, RecordingFile, StorageLocation, Stream
 
 
 @pytest.mark.asyncio
-async def test_file_download(client, auth_headers, tmp_path):
+async def test_file_download(client, auth_headers, tmp_path, monkeypatch):
+    from app.config import get_settings
     from app.db import async_session
 
-    fpath = tmp_path / "seg.ts"
+    rec_root = tmp_path / "recordings"
+    rec_root.mkdir()
+    fpath = rec_root / "seg.ts"
     fpath.write_bytes(b"video-bytes")
+    monkeypatch.setenv("RECORDINGS_DIR", str(rec_root))
+    get_settings.cache_clear()
 
     async with async_session() as db:
         s = Streamer(name="A", platform=Platform.douyin, url="https://x", quality="origin")

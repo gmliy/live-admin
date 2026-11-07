@@ -13,6 +13,18 @@ type Streamer = {
   status: string;
 };
 
+type StopDetail = {
+  ok: boolean;
+  phase: string;
+  message: string;
+  ingested_files: number;
+  agent_configured?: boolean;
+};
+
+type StopResponse = Streamer & { stop: StopDetail };
+
+type RowUi = { label: string; tone: "muted" | "ok" | "err" };
+
 export function StreamersPage() {
   const qc = useQueryClient();
   const { data: streamers = [] } = useQuery({
@@ -22,6 +34,7 @@ export function StreamersPage() {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [platform, setPlatform] = useState("douyin");
+  const [rowUi, setRowUi] = useState<Record<number, RowUi>>({});
 
   const create = useMutation({
     mutationFn: () =>
@@ -36,9 +49,38 @@ export function StreamersPage() {
     },
   });
 
-  async function toggleStart(s: Streamer) {
-    await api(`/streamers/${s.id}/${s.status === "recording" ? "stop" : "start"}`, { method: "POST" });
+  async function onStart(s: Streamer) {
+    await api(`/streamers/${s.id}/start`, { method: "POST" });
     qc.invalidateQueries({ queryKey: ["streamers"] });
+    setRowUi((u) => ({ ...u, [s.id]: { label: "", tone: "muted" } }));
+  }
+
+  async function onStop(s: Streamer) {
+    setRowUi((u) => ({ ...u, [s.id]: { label: "停止中…", tone: "muted" } }));
+    try {
+      const res = await api<StopResponse>(`/streamers/${s.id}/stop`, { method: "POST" });
+      const stop = res.stop;
+      if (!stop.ok) {
+        setRowUi((u) => ({ ...u, [s.id]: { label: stop.message || "停止失败", tone: "err" } }));
+      } else if (stop.agent_configured === false) {
+        setRowUi((u) => ({
+          ...u,
+          [s.id]: { label: stop.message, tone: "muted" },
+        }));
+      } else if (stop.ingested_files > 0) {
+        setRowUi((u) => ({
+          ...u,
+          [s.id]: { label: `已入库 ${stop.ingested_files} 个文件`, tone: "ok" },
+        }));
+      } else {
+        setRowUi((u) => ({ ...u, [s.id]: { label: stop.message || "已停止", tone: "ok" } }));
+      }
+      qc.invalidateQueries({ queryKey: ["streamers"] });
+      qc.invalidateQueries({ queryKey: ["files"] });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "停止失败";
+      setRowUi((u) => ({ ...u, [s.id]: { label: msg, tone: "err" } }));
+    }
   }
 
   function onAdd(e: FormEvent) {
@@ -58,6 +100,7 @@ export function StreamersPage() {
         </select>
         <Button type="submit">添加</Button>
       </form>
+      <div className="hidden md:block">
       <table className="w-full text-sm border border-border rounded-lg overflow-hidden">
         <thead className="bg-muted">
           <tr>
@@ -68,20 +111,75 @@ export function StreamersPage() {
           </tr>
         </thead>
         <tbody>
-          {streamers.map((s) => (
-            <tr key={s.id} className="border-t border-border">
-              <td className="p-2">{s.name}</td>
-              <td className="p-2">{s.platform}</td>
-              <td className="p-2">{s.status}</td>
-              <td className="p-2 text-center">
-                <Button type="button" variant="ghost" onClick={() => toggleStart(s)}>
-                  {s.status === "recording" ? "停止" : "开始"}
-                </Button>
-              </td>
-            </tr>
-          ))}
+          {streamers.map((s) => {
+            const ui = rowUi[s.id];
+            return (
+              <tr key={s.id} className="border-t border-border">
+                <td className="p-2">{s.name}</td>
+                <td className="p-2">{s.platform}</td>
+                <td className="p-2">
+                  <div>{s.status}</div>
+                  {ui?.label && (
+                    <div
+                      className={
+                        ui.tone === "err"
+                          ? "text-red-500 text-xs mt-0.5"
+                          : ui.tone === "ok"
+                            ? "text-green-600 dark:text-green-400 text-xs mt-0.5"
+                            : "text-muted-foreground text-xs mt-0.5"
+                      }
+                    >
+                      {ui.label}
+                    </div>
+                  )}
+                </td>
+                <td className="p-2 text-center">
+                  {s.status === "recording" || s.enabled ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={ui?.label === "停止中…"}
+                      onClick={() => (s.status === "recording" ? onStop(s) : onStart(s))}
+                    >
+                      {ui?.label === "停止中…" ? "停止中" : s.status === "recording" ? "停止" : "开始"}
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="ghost" onClick={() => onStart(s)}>
+                      开始
+                    </Button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
+      </div>
+      <ul className="md:hidden space-y-3">
+        {streamers.map((s) => {
+          const ui = rowUi[s.id];
+          return (
+            <li key={s.id} className="border border-border rounded-lg p-3">
+              <p className="font-medium">{s.name}</p>
+              <p className="text-xs text-muted-foreground">{s.platform} · {s.status}</p>
+              {ui?.label && (
+                <p className={`text-xs mt-1 ${ui.tone === "err" ? "text-red-500" : ui.tone === "ok" ? "text-green-600" : ""}`}>
+                  {ui.label}
+                </p>
+              )}
+              <Button
+                type="button"
+                className="mt-2 min-h-11 w-full"
+                variant="ghost"
+                disabled={ui?.label === "停止中…"}
+                onClick={() => (s.status === "recording" ? onStop(s) : onStart(s))}
+              >
+                {ui?.label === "停止中…" ? "停止中" : s.status === "recording" ? "停止" : "开始"}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

@@ -55,7 +55,7 @@ https://v.douyin.com/xxxx/ 0@3.com :origin,主播: 主播名称
 
 1. 在 Web「主播管理」添加或启用 → api 向 `URL_config.ini` **追加或取消注释**对应行。
 2. **无需重启** `main.py`；通常 **数秒内到下一轮循环**（最多约一个「循环时间」间隔）会开始监测新链接。
-3. 点击「停止」→ 对应行被 **`#` 注释**，下一轮起停止该直播间监测（已在录的段会按原程序逻辑收尾）。
+3. 点击「停止」→ 对应行被 **`#` 注释**，并调用宿主机 **host agent** 对该主播目录下的 `ffmpeg` 发 SIGINT（见 [host-agent/README.md](host-agent/README.md)），随后尝试入库。
 
 请保证宿主机 `main.py` 与容器挂载的是**同一** `DouyinLiveRecorder` 目录（`/root/live-admin/DouyinLiveRecorder`）。
 

@@ -7,6 +7,8 @@ os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
 os.environ.setdefault("ADMIN_USERNAME", "admin")
 os.environ.setdefault("ADMIN_PASSWORD", "testpass")
 os.environ.setdefault("CORS_ORIGINS", "http://test")
+os.environ.setdefault("DOWNLOAD_SIGNING_KEY", "test-download-key")
+os.environ.setdefault("PUBLIC_DOWNLOAD_BASE_URL", "https://s.gitxx.xyz")
 
 from app.config import get_settings
 
@@ -21,6 +23,9 @@ from app.services.scanner import clear_watch_state
 
 @pytest.fixture(autouse=True)
 async def reset_db():
+    from app.security import _login_attempts
+
+    _login_attempts.clear()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)

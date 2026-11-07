@@ -1,0 +1,18 @@
+[Unit]
+Description=Live Admin host agent (ffmpeg stop on loopback)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/live-admin/deploy/host-agent
+Environment=HOST_AGENT_BIND=127.0.0.1
+Environment=HOST_AGENT_PORT=18765
+Environment=RECORDINGS_DIR=/root/live-admin/DouyinLiveRecorder/downloads
+EnvironmentFile=-/root/live-admin/.env
+ExecStart=/usr/bin/python3 /root/live-admin/deploy/host-agent/live_admin_host_agent.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

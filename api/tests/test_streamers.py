@@ -1,0 +1,55 @@
+import pytest
+
+from app.models.entities import Platform
+
+
+@pytest.mark.asyncio
+async def test_streamer_crud_and_adapter_config(tmp_recorder_paths, client, auth_headers):
+    config, _ = tmp_recorder_paths
+    create = await client.post(
+        "/streamers",
+        headers=auth_headers,
+        json={
+            "name": "测试主播",
+            "platform": Platform.douyin.value,
+            "url": "https://v.douyin.com/test/",
+            "quality": "origin",
+            "enabled": True,
+        },
+    )
+    assert create.status_code == 201
+    sid = create.json()["id"]
+    text = config.read_text(encoding="utf-8")
+    assert "测试主播" in text
+    assert "https://v.douyin.com/test/" in text
+
+    lst = await client.get("/streamers", headers=auth_headers)
+    assert len(lst.json()) == 1
+
+    stop = await client.post(f"/streamers/{sid}/stop", headers=auth_headers)
+    assert stop.status_code == 200
+
+    delete = await client.delete(f"/streamers/{sid}", headers=auth_headers)
+    assert delete.status_code == 204
+    assert "测试主播" not in config.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_adapter_format_matches_douyin_style(tmp_recorder_paths):
+    from app.adapters.external import ExternalProcessAdapter
+    from app.models.entities import Streamer, Platform
+
+    config, _ = tmp_recorder_paths
+    adapter = ExternalProcessAdapter(config_path=str(config))
+    s = Streamer(
+        id=1,
+        name="DNF白手温柔",
+        platform=Platform.douyin,
+        url="https://v.douyin.com/jqjoEB1M_iA/",
+        quality="origin",
+        enabled=True,
+    )
+    await adapter.add(s)
+    line = config.read_text(encoding="utf-8").strip()
+    assert line.endswith(",主播: DNF白手温柔")
+    assert "0@3.com" in line

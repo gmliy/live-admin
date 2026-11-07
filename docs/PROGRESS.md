@@ -30,10 +30,10 @@
 - [x] `/system/stats` — pytest 14 passed
 
 ## M6 前端
-- [ ] 六页：仪表盘、主播、任务、文件库、上传队列、设置
-- [ ] SSE 实时刷新
-- [ ] 深色/浅色主题
-- [ ] 构建通过
+- [x] 六页：仪表盘、主播、任务、文件库、上传队列、设置
+- [x] SSE 实时刷新
+- [x] 深色/浅色主题
+- [x] 构建通过 — vite build 成功；pytest 15 passed
 
 ## 收尾
 - [ ] 验收清单 → docs/ACCEPTANCE.md

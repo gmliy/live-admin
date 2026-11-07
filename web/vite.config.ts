@@ -6,6 +6,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": { target: "http://localhost:8000", changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      "/files": { target: "http://localhost:8000", changeOrigin: true },
       "/events": { target: "http://localhost:8000", changeOrigin: true },
     },
   },

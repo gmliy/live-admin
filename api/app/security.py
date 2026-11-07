@@ -85,6 +85,17 @@ def check_login_rate_limit(request: Request) -> None:
     attempts.append(now)
 
 
+async def optional_current_user(
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    if creds is None or creds.scheme.lower() != "bearer":
+        return None
+    username = decode_token(creds.credentials)
+    result = await db.execute(select(User).where(User.username == username))
+    return result.scalar_one_or_none()
+
+
 async def get_current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: AsyncSession = Depends(get_db),

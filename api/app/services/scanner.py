@@ -17,6 +17,10 @@ from app.services.upload import enqueue_upload
 _watching: dict[str, tuple[int, float]] = {}
 
 
+def clear_watch_state() -> None:
+    _watching.clear()
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:

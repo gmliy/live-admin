@@ -16,6 +16,7 @@ from app import models  # noqa: F401
 from app.db import Base, engine
 from app.lifespan import ensure_admin
 from app.main import app
+from app.services.scanner import clear_watch_state
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +25,7 @@ async def reset_db():
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     await ensure_admin()
+    clear_watch_state()
     yield
 
 

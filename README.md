@@ -10,9 +10,11 @@
 - **worker**：文件扫描 + 上传队列 + 磁盘水位清理
 - **recorder**：生产环境运行 DouyinLiveRecorder；测试/开发使用 `tools/fake_recorder.py`
 - **web**：Vite + React + Tailwind
-- **caddy**：TLS 与反代（`/api` → api，`/events` → api SSE，其余 → web）
+- **caddy**：可选，仅无宿主机 nginx 时（`profiles: caddy`）；与 Drupal 共存时请用 `deploy/nginx/`。
 
 ## 部署
+
+生产环境与宿主机 **Drupal nginx 共存**时，见 **[deploy/README.md](deploy/README.md)**（回环端口 + nginx 反代 `s.gitxx.xyz`）。
 
 ### 1. 环境变量
 
@@ -27,16 +29,19 @@ cp .env.example .env
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-### 2. 启动（完整栈）
+### 2. 启动（Docker，默认不占用 80/443）
 
-```bash
-docker compose --profile full up -d --build
-```
-
-核心服务（无 Caddy/录制器）：
+`docker-compose.override.yml` 将 api/web 绑定 `127.0.0.1:8000` / `127.0.0.1:8081`：
 
 ```bash
 docker compose up -d --build postgres api worker web
+docker compose --profile recorder up -d --build recorder   # 可选
+```
+
+仅独立演示 TLS 时（**勿与宿主机 nginx 同开**）：
+
+```bash
+docker compose --profile caddy up -d --build caddy
 ```
 
 ### 3. 数据库迁移
@@ -54,9 +59,9 @@ cd api && alembic upgrade head
 ### 4. 域名 s.gitxx.xyz
 
 1. DNS：`s.gitxx.xyz` A/AAAA 指向宿主机。
-2. `Caddyfile` 已配置 `s.gitxx.xyz`，`handle_path /api/*` 剥离前缀后反代 API，`/events` 反代 SSE（`flush_interval -1`）。
+2. **推荐**：按 [deploy/README.md](deploy/README.md) 将 `deploy/nginx/s.gitxx.xyz.conf` 装入宿主机 nginx；路由与 `Caddyfile` 一致（`/api` 剥前缀、`/events` 无缓冲、其余 → web）。
 3. 确保 `.env` 中 `CORS_ORIGINS=https://s.gitxx.xyz`。
-4. Caddy 自动申请 HTTPS 证书（需 80/443 可达）。
+4. HTTPS 在宿主机用 **certbot + nginx** 配置（不占用 Drupal 站点配置）。
 
 ### 5. 真实录制（非假录制器）
 
@@ -100,7 +105,7 @@ docker compose config
 确认 R2 相关环境变量已设置；worker 容器需与 api 相同 `.env`。
 
 **SSE 不刷新**  
-浏览器需已登录；EventSource 使用 `/events?token=<JWT>`。Caddy 需保持 `flush_interval -1`。
+浏览器需已登录；EventSource 使用 `/events?token=<JWT>`。nginx 需关闭 `/events` 的 `proxy_buffering`（见 `deploy/nginx/s.gitxx.xyz.conf`）。
 
 **Cookie / R2 密钥**  
 通过「设置」页写入数据库，值为 Fernet 加密；接口与日志返回 `***`，不会进入前端明文展示。

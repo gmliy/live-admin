@@ -55,7 +55,7 @@ services:
       - recordings:/data/recordings
       - ./DouyinLiveRecorder:/recorder
     profiles:
-      - full
+      - recorder
 
   web:
     build:
@@ -76,7 +76,7 @@ services:
       - api
       - web
     profiles:
-      - full
+      - caddy
 
 volumes:
   pgdata:

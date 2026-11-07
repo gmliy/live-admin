@@ -1,0 +1,11 @@
+# 宿主机已有 nginx 占用 80/443 时使用本文件：仅绑定回环地址，由 nginx 反代。
+# Caddy 默认不启动（见 docker-compose.yml 中 profiles: caddy）。
+
+services:
+  api:
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  web:
+    ports:
+      - "127.0.0.1:8081:80"

@@ -22,14 +22,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || res.statusText);
+    let message = text || res.statusText;
+    try {
+      const parsed = JSON.parse(text) as { detail?: string | { msg?: string }[] };
+      if (typeof parsed.detail === "string") message = parsed.detail;
+      else if (Array.isArray(parsed.detail) && parsed.detail[0]?.msg) message = parsed.detail[0].msg;
+    } catch {
+      /* keep raw text */
+    }
+    throw new Error(message);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
-export function apiDownloadUrl(path: string): string {
-  const token = getToken();
-  const base = `${API_BASE}${path}`;
-  return token ? `${base}?access_token=${encodeURIComponent(token)}` : base;
-}

@@ -312,6 +312,61 @@ async def get_tiktok_stream_data(url: str, proxy_addr: OptionalStr = None, cooki
             return json_data
 
 
+def _kuaishou_principal_id(url: str) -> str:
+    return url.rstrip("/").split("/u/")[-1].split("?")[0].strip()
+
+
+@trace_error_decorator
+async def get_kuaishou_stream_data3(url: str, proxy_addr: OptionalStr = None, cookies: OptionalStr = None) -> dict | None:
+    """PC live_api (works when Cookie is set in config.ini / 后台设置)."""
+    eid = _kuaishou_principal_id(url)
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Referer": f"https://live.kuaishou.com/u/{eid}",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.8",
+    }
+    if cookies:
+        headers["Cookie"] = cookies
+    result: dict = {"type": 2, "anchor_name": eid, "is_live": False}
+    try:
+        api = f"https://live.kuaishou.com/live_api/liveroom/livedetail?principalId={eid}"
+        raw = await async_req(url=api, proxy_addr=proxy_addr, headers=headers)
+        payload = json.loads(raw).get("data") or {}
+        author = payload.get("author") or {}
+        name = (
+            author.get("name")
+            or author.get("userName")
+            or author.get("user_name")
+            or eid
+        )
+        result["anchor_name"] = name
+        living = bool(author.get("living"))
+        live_stream = payload.get("liveStream") or {}
+        play_urls = live_stream.get("playUrls") or {}
+        h264 = play_urls.get("h264") if isinstance(play_urls, dict) else {}
+        reps: list = []
+        if isinstance(h264, dict):
+            adap = h264.get("adaptationSet") or {}
+            reps = adap.get("representation") or []
+        if living or reps:
+            result["is_live"] = True
+        if reps:
+            result["flv_url_list"] = reps
+        elif living and isinstance(result.get("backup"), dict):
+            pass
+        if result["is_live"] and (reps or result.get("flv_url_list")):
+            return result
+        if name and living:
+            return result
+    except Exception as e:
+        print(f"live_api livedetail error: {e}")
+    return None
+
+
 @trace_error_decorator
 async def get_kuaishou_stream_data(url: str, proxy_addr: OptionalStr = None, cookies: OptionalStr = None) -> dict:
     headers = {
@@ -341,11 +396,17 @@ async def get_kuaishou_stream_data(url: str, proxy_addr: OptionalStr = None, coo
         print(f"Failed URL: {url} Error message: {error_msg}")
         return result
 
-    if not play_list.get('liveStream'):
-        print("IP banned. Please change device or network.")
+    ls = play_list.get("liveStream")
+    if not ls or (isinstance(ls, dict) and not ls and not play_list["author"]):
+        print("快手页面未返回直播流，请在后台「设置」填写快手 Cookie 后重试。")
+        fallback = await get_kuaishou_stream_data3(url, proxy_addr=proxy_addr, cookies=cookies)
+        if fallback:
+            return fallback
+        eid = _kuaishou_principal_id(url)
+        result.update({"anchor_name": play_list["author"].get("name") or eid})
         return result
 
-    anchor_name = play_list['author'].get('name', '')
+    anchor_name = play_list['author'].get('name', '') or _kuaishou_principal_id(url)
     result.update({"anchor_name": anchor_name})
 
     if play_list['liveStream'].get("playUrls"):
@@ -363,22 +424,35 @@ async def get_kuaishou_stream_data(url: str, proxy_addr: OptionalStr = None, coo
 
 @trace_error_decorator
 async def get_kuaishou_stream_data2(url: str, proxy_addr: OptionalStr = None, cookies: OptionalStr = None) -> dict | None:
+    eid = _kuaishou_principal_id(url)
     headers = {
-        'User-Agent': 'ios/7.830 (ios 17.0; ; iPhone 15 (A2846/A3089/A3090/A3092))',
-        'Accept-Language': 'zh-CN,zh;q=0.8,zh-TW;q=0.7,zh-HK;q=0.5,en-US;q=0.3,en;q=0.2',
-        'Referer': "https://www.kuaishou.com/short-video/3x224rwabjmuc9y?fid=1712760877&cc=share_copylink&followRefer=151&shareMethod=TOKEN&docId=9&kpn=KUAISHOU&subBiz=BROWSE_SLIDE_PHOTO&photoId=3x224rwabjmuc9y&shareId=17144298796566&shareToken=X-6FTMeYTsY97qYL&shareResourceType=PHOTO_OTHER&userId=3xtnuitaz2982eg&shareType=1&et=1_i/2000048330179867715_h3052&shareMode=APP&originShareId=17144298796566&appType=21&shareObjectId=5230086626478274600&shareUrlOpened=0&timestamp=1663833792288&utm_source=app_share&utm_medium=app_share&utm_campaign=app_share&location=app_share",
-        'content-type': 'application/json',
-        'Cookie': 'did=web_e988652e11b545469633396abe85a89f; didv=1796004001000',
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "zh-CN,zh;q=0.8",
+        "Referer": f"https://live.kuaishou.com/u/{eid}",
+        "content-type": "application/json",
+        "Cookie": "did=web_e988652e11b545469633396abe85a89f; didv=1796004001000",
     }
     if cookies:
-        headers['Cookie'] = cookies
+        headers["Cookie"] = cookies
     try:
-        eid = url.split('/u/')[1].strip()
         data = {"source": 5, "eid": eid, "shareMethod": "card", "clientType": "WEB_OUTSIDE_SHARE_H5"}
-        app_api = 'https://livev.m.chenzhongtech.com/rest/k/live/byUser?kpn=GAME_ZONE&captchaToken='
-        json_str = await async_req(url=app_api, proxy_addr=proxy_addr, headers=headers, data=data)
-        json_data = json.loads(json_str)
-        live_stream = json_data['liveStream']
+        for kpn in ("KUAISHOU", "GAME_ZONE"):
+            app_api = f"https://livev.m.chenzhongtech.com/rest/k/live/byUser?kpn={kpn}&captchaToken="
+            json_str = await async_req(url=app_api, proxy_addr=proxy_addr, headers=headers, data=data)
+            if not json_str or not json_str.strip():
+                continue
+            json_data = json.loads(json_str)
+            if json_data.get("result", 1) != 1 or "liveStream" not in json_data:
+                err = json_data.get("error_msg") or json_data
+                print(f"byUser ({kpn}) skipped: {err}")
+                continue
+            live_stream = json_data["liveStream"]
+            break
+        else:
+            raise ValueError("byUser API unavailable")
         anchor_name = live_stream['user']['user_name']
         result = {
             "type": 2,
@@ -397,10 +471,13 @@ async def get_kuaishou_stream_data2(url: str, proxy_addr: OptionalStr = None, co
                 flv_url_list = live_stream['multiResolutionPlayUrls'][0]['urls']
                 result['flv_url_list'] = flv_url_list
             result['backup'] = {'m3u8_url': backup_m3u8_url, 'flv_url': backup_flv_url}
-        if result['anchor_name']:
+        if result.get("anchor_name"):
             return result
     except Exception as e:
         print(f"{e}, Failed URL: {url}, preparing to switch to a backup plan for re-parsing.")
+    web = await get_kuaishou_stream_data3(url, proxy_addr=proxy_addr, cookies=cookies)
+    if web:
+        return web
     return await get_kuaishou_stream_data(url, cookies=cookies, proxy_addr=proxy_addr)
 
 

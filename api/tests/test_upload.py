@@ -26,7 +26,6 @@ async def test_upload_to_mock_r2_and_delete_local(tmp_path, monkeypatch):
         monkeypatch.setenv("R2_REGION", "us-east-1")
         monkeypatch.setenv("DEFAULT_STORAGE_POLICY", "r2")
         get_settings.cache_clear()
-        get_s3_client.cache_clear()
 
         async with async_session() as db:
             s = Streamer(name="T", platform=Platform.douyin, url="https://x", quality="origin")
@@ -59,3 +58,31 @@ async def test_upload_to_mock_r2_and_delete_local(tmp_path, monkeypatch):
         client, b = get_s3_client()
         listed = client.list_objects_v2(Bucket=b)
         assert listed.get("KeyCount", 0) >= 1
+
+
+@pytest.mark.asyncio
+async def test_delete_upload_job(client, auth_headers):
+    from app.db import async_session
+    from app.models.entities import Platform, RecordingFile, StorageLocation, Streamer, UploadJob, UploadStatus
+
+    async with async_session() as db:
+        s = Streamer(name="T", platform=Platform.douyin, url="https://x", quality="origin")
+        db.add(s)
+        await db.flush()
+        rec = RecordingFile(
+            streamer_id=s.id,
+            path="x.mp4",
+            size_bytes=1,
+            storage_location=StorageLocation.local,
+            sealed=True,
+        )
+        db.add(rec)
+        await db.flush()
+        job = UploadJob(file_id=rec.id, status=UploadStatus.failed, user_initiated=True)
+        db.add(job)
+        await db.commit()
+        jid = job.id
+
+    resp = await client.delete(f"/uploads/{jid}", headers=auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True

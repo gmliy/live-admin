@@ -11,8 +11,6 @@ from app.config import get_settings
 from app.models import RecordingFile, Streamer
 from app.models.entities import StorageLocation
 from app.services.events import publish
-from app.services.upload import enqueue_upload
-
 logger = logging.getLogger("live_admin.scanner")
 
 MEDIA_EXTENSIONS = frozenset({".ts", ".mp4", ".mkv", ".flv", ".m4a"})
@@ -88,13 +86,40 @@ def is_sealed_for_ingest(path: Path, seal_idle: float) -> bool:
     return scan_growth(path, seal_idle)
 
 
+def _db_path_key(path: Path, root: Path) -> str:
+    resolved = path.resolve()
+    try:
+        return str(resolved.relative_to(root))
+    except ValueError:
+        return str(resolved)
+
+
+def _normalize_known_path(path_str: str, root: Path) -> str:
+    p = Path(path_str)
+    if p.is_absolute():
+        try:
+            return str(p.resolve().relative_to(root))
+        except ValueError:
+            return path_str
+    return path_str
+
+
+def _load_known_paths(rows: list[str], root: Path) -> set[str]:
+    known: set[str] = set()
+    for raw in rows:
+        known.add(raw)
+        known.add(_normalize_known_path(raw, root))
+    return known
+
+
 async def _ingest_one(
     db: AsyncSession,
     path: Path,
     streamers: list[Streamer],
     known: set[str],
+    root: Path,
 ) -> bool:
-    rel = str(path.resolve())
+    rel = _db_path_key(path, root)
     if rel in known:
         return False
     streamer = _match_streamer(streamers, path)
@@ -111,7 +136,6 @@ async def _ingest_one(
     db.add(rec)
     await db.flush()
     known.add(rel)
-    await enqueue_upload(db, rec.id)
     await publish(
         "file.sealed",
         {
@@ -130,7 +154,7 @@ async def ingest_paths(db: AsyncSession, paths: list[str]) -> int:
     result = await db.execute(select(Streamer))
     streamers = list(result.scalars().all())
     existing = await db.execute(select(RecordingFile.path))
-    known = {row[0] for row in existing.all()}
+    known = _load_known_paths([row[0] for row in existing.all()], root)
     ingested = 0
     for raw in paths:
         p = Path(raw)
@@ -142,9 +166,9 @@ async def ingest_paths(db: AsyncSession, paths: list[str]) -> int:
             p.relative_to(root)
         except ValueError:
             continue
-        if not p.is_file() or str(p) in known:
+        if not p.is_file() or _db_path_key(p, root) in known:
             continue
-        if await _ingest_one(db, p, streamers, known):
+        if await _ingest_one(db, p, streamers, known, root):
             ingested += 1
     if ingested:
         await db.commit()
@@ -153,7 +177,7 @@ async def ingest_paths(db: AsyncSession, paths: list[str]) -> int:
 
 async def ingest_sealed_files(db: AsyncSession) -> int:
     settings = get_settings()
-    root = Path(settings.recordings_dir)
+    root = Path(settings.recordings_dir).resolve()
     if not root.exists():
         logger.warning("recordings dir missing: %s", root)
         return 0
@@ -161,13 +185,13 @@ async def ingest_sealed_files(db: AsyncSession) -> int:
     result = await db.execute(select(Streamer))
     streamers = list(result.scalars().all())
     existing = await db.execute(select(RecordingFile.path))
-    known = {row[0] for row in existing.all()}
+    known = _load_known_paths([row[0] for row in existing.all()], root)
     ingested = 0
     for path in iter_media_paths(str(root)):
         if not is_sealed_for_ingest(path, seal_idle):
             continue
         try:
-            if await _ingest_one(db, path, streamers, known):
+            if await _ingest_one(db, path, streamers, known, root):
                 ingested += 1
         except Exception:
             logger.exception("ingest failed for %s", path.name)

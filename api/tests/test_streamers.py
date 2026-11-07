@@ -54,4 +54,25 @@ async def test_adapter_format_matches_douyin_style(tmp_recorder_paths):
     await adapter.add(s)
     line = config.read_text(encoding="utf-8").strip()
     assert line.endswith(",主播: DNF白手温柔")
-    assert "0@3.com" in line
+    assert line.startswith("原画,https://v.douyin.com/")
+    assert "0@3.com" not in line
+
+
+@pytest.mark.asyncio
+async def test_adapter_kuaishou_line_format(tmp_recorder_paths):
+    from app.adapters.external import ExternalProcessAdapter
+    from app.models.entities import Streamer, Platform
+
+    config, _ = tmp_recorder_paths
+    adapter = ExternalProcessAdapter(config_path=str(config))
+    s = Streamer(
+        id=2,
+        name="快手测试",
+        platform=Platform.kuaishou,
+        url="https://live.kuaishou.com/u/demo_user",
+        quality="origin",
+        enabled=True,
+    )
+    await adapter.add(s)
+    line = config.read_text(encoding="utf-8").strip()
+    assert line == "原画,https://live.kuaishou.com/u/demo_user,主播: 快手测试"

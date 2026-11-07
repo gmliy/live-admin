@@ -1,36 +1,114 @@
+import logging
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 from app.adapters.base import RecorderAdapter, RecorderStatus
 from app.config import get_settings
 from app.models.entities import Platform, Streamer, StreamerStatus
+from app.services.kuaishou_url import resolve_kuaishou_target
+
+logger = logging.getLogger("live_admin.adapter")
+
+# DouyinLiveRecorder README 格式：画质,URL,主播: 名称（逗号可为中/英文）
+_NAME_RE = re.compile(r"主播[:：]\s*(.+?)\s*$")
+_URL_IN_LINE = re.compile(r"https?://[^\s,，]+", re.I)
+
+_QUALITY_ZH = {
+    "origin": "原画",
+    "od": "原画",
+    "bd": "蓝光",
+    "uhd": "超清",
+    "hd": "高清",
+    "sd": "标清",
+    "ld": "流畅",
+}
 
 
-# URL_config.ini line format (DouyinLiveRecorder):
-# https://v.douyin.com/xxx 0@3.com :8pm,主播: NAME
-_LINE_RE = re.compile(r"^(\S+)\s+.+,主播:\s*(.+)$")
+def _quality_zh(quality: str) -> str:
+    q = (quality or "origin").strip()
+    if q in ("原画", "蓝光", "超清", "高清", "标清", "流畅"):
+        return q
+    return _QUALITY_ZH.get(q.lower(), "原画")
 
 
-def _quality_suffix(quality: str) -> str:
-    return f" :{quality}" if quality else " :origin"
+def normalize_live_url(platform: Platform, raw: str) -> str:
+    raw = raw.strip()
+    lower = raw.lower()
+    if (
+        platform == Platform.kuaishou
+        or "kuaishou" in lower
+        or "chenzhongtech.com" in lower
+        or re.fullmatch(r"\d{6,}", raw)
+    ):
+        return resolve_kuaishou_target(raw)
+    m = _URL_IN_LINE.search(raw)
+    url = m.group(0) if m else raw.split()[0]
+    if not url.startswith("http"):
+        url = "https://" + url.lstrip("/")
+    return url.split("?")[0]
 
 
 def _format_line(streamer: Streamer) -> str:
-    email = "3.com" if streamer.platform == Platform.douyin else "4.com"
-    return f"{streamer.url} 0@{email}{_quality_suffix(streamer.quality)},主播: {streamer.name}"
+    url = normalize_live_url(streamer.platform, streamer.url)
+    q = _quality_zh(streamer.quality)
+    return f"{q},{url},主播: {streamer.name}"
+
+
+def _name_from_line(line: str) -> str | None:
+    line = line.strip().lstrip("#")
+    m = _NAME_RE.search(line)
+    return m.group(1).strip() if m else None
+
+
+def platform_from_url(url: str) -> Platform:
+    host = (urlparse(url).netloc or "").lower()
+    if "kuaishou" in host:
+        return Platform.kuaishou
+    return Platform.douyin
+
+
+def parse_url_config_entries(lines: list[str]) -> list[dict]:
+    """Parse URL_config.ini lines into streamer-shaped dicts (incl. # commented)."""
+    entries: list[dict] = []
+    seen: set[str] = set()
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        enabled = not stripped.startswith("#")
+        body = stripped.lstrip("#")
+        name = _name_from_line(body)
+        if not name or name in seen:
+            continue
+        um = _URL_IN_LINE.search(body)
+        if not um:
+            continue
+        url = normalize_live_url(platform_from_url(um.group(0)), um.group(0))
+        seen.add(name)
+        entries.append(
+            {
+                "name": name,
+                "url": url,
+                "enabled": enabled,
+                "platform": platform_from_url(url),
+            }
+        )
+    return entries
 
 
 def _parse_lines(text: str) -> dict[str, str]:
-    """Map streamer name -> url."""
+    """Map streamer name -> first https URL in line."""
     out: dict[str, str] = {}
     for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
+        name = _name_from_line(line)
+        if not name:
             continue
-        m = _LINE_RE.match(line)
-        if m:
-            out[m.group(2).strip()] = m.group(1)
+        line = line.strip().lstrip("#")
+        um = _URL_IN_LINE.search(line)
+        if um:
+            out[name] = um.group(0)
     return out
 
 
@@ -58,6 +136,29 @@ class ExternalProcessAdapter(RecorderAdapter):
         self._id_by_name = {s.id: s.name for s in enabled.values()}
         self._write_config(self._rebuild_lines(enabled))
 
+    def _replace_active_line(self, lines: list[str], streamer: Streamer) -> list[str]:
+        marker = f"主播: {streamer.name}"
+        new_line = _format_line(streamer)
+        out: list[str] = []
+        replaced = False
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            is_comment = stripped.startswith("#")
+            body = stripped.lstrip("#")
+            if marker in body and not replaced:
+                if is_comment:
+                    out.append(new_line)
+                else:
+                    out.append(new_line)
+                replaced = True
+            else:
+                out.append(line.rstrip("\n"))
+        if not replaced:
+            out.append(new_line)
+        return out
+
     async def add(self, streamer: Streamer) -> None:
         lines = self._read_config()
         names = _parse_lines("\n".join(lines))
@@ -72,6 +173,8 @@ class ExternalProcessAdapter(RecorderAdapter):
             if not replaced:
                 lines.append(_format_line(streamer))
             self._write_config(lines)
+        else:
+            self._write_config(self._replace_active_line(lines, streamer))
         self._id_by_name[streamer.id] = streamer.name
 
     def _comment_out_line(self, line: str) -> str:

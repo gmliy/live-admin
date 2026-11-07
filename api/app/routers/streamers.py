@@ -3,12 +3,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters import ExternalProcessAdapter
+from app.adapters.external import normalize_live_url, parse_url_config_entries, platform_from_url
 from app.config import get_settings
 from app.db import get_db
 from app.models import Streamer, User
-from app.models.entities import StreamerStatus
+from app.models.entities import Platform, StreamerStatus
 from app.schemas import StopDetail, StreamerCreate, StreamerOut, StreamerStopOut, StreamerUpdate
 from app.services.host_agent import request_stop_recording
+from app.services.recorder_config_sync import sync_recorder_cookies
 from app.services.scanner import ingest_paths, ingest_sealed_files
 from app.security import get_current_user
 
@@ -36,9 +38,16 @@ async def create_streamer(
     _: User = Depends(get_current_user),
     adapter: ExternalProcessAdapter = Depends(get_adapter),
 ):
-    streamer = Streamer(**body.model_dump())
+    data = body.model_dump()
+    plat = body.platform
+    if plat == Platform.douyin and "douyin" not in body.url and "kuaishou" in body.url:
+        plat = Platform.kuaishou
+        data["platform"] = plat
+    data["url"] = normalize_live_url(plat, body.url)
+    streamer = Streamer(**data)
     db.add(streamer)
     await db.flush()
+    await sync_recorder_cookies(db)
     if streamer.enabled:
         await adapter.add(streamer)
     await db.commit()
@@ -69,11 +78,91 @@ async def update_streamer(
     streamer = await db.get(Streamer, streamer_id)
     if not streamer:
         raise HTTPException(status_code=404, detail="Not found")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    old_name = streamer.name
+    updates = body.model_dump(exclude_unset=True)
+    if "url" in updates:
+        plat = updates.get("platform", streamer.platform)
+        if isinstance(plat, str):
+            from app.models.entities import Platform
+
+            plat = Platform(plat)
+        updates["url"] = normalize_live_url(plat, updates["url"])
+    for k, v in updates.items():
         setattr(streamer, k, v)
-    await adapter.remove(streamer.id, streamer.name)
-    if streamer.enabled:
+    await sync_recorder_cookies(db)
+    await adapter.remove(streamer.id, old_name)
+    if streamer.enabled and streamer.url.strip():
         await adapter.add(streamer)
+    await db.commit()
+    await db.refresh(streamer)
+    return streamer
+
+
+@router.post("/import-config", response_model=list[StreamerOut])
+async def import_streamers_from_config(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+    adapter: ExternalProcessAdapter = Depends(get_adapter),
+):
+    """Upsert streamers from URL_config.ini (recover after DB loss)."""
+    entries = parse_url_config_entries(adapter._read_config())
+    result = await db.execute(select(Streamer))
+    by_name = {s.name: s for s in result.scalars().all()}
+    created = 0
+    updated = 0
+    for e in entries:
+        existing = by_name.get(e["name"])
+        if existing:
+            changed = False
+            if existing.url != e["url"]:
+                existing.url = e["url"]
+                changed = True
+            if existing.platform != e["platform"]:
+                existing.platform = e["platform"]
+                changed = True
+            if existing.enabled != e["enabled"]:
+                existing.enabled = e["enabled"]
+                changed = True
+            if changed:
+                updated += 1
+        else:
+            streamer = Streamer(
+                name=e["name"],
+                platform=e["platform"],
+                url=e["url"],
+                quality="origin",
+                enabled=e["enabled"],
+                status=StreamerStatus.idle,
+            )
+            db.add(streamer)
+            by_name[e["name"]] = streamer
+            created += 1
+    await db.commit()
+    result = await db.execute(select(Streamer))
+    for s in result.scalars():
+        if s.enabled and s.url.strip():
+            await adapter.add(s)
+    result = await db.execute(select(Streamer).order_by(Streamer.id))
+    rows = list(result.scalars().all())
+    logger = __import__("logging").getLogger("live_admin.streamers")
+    logger.info("import-config created=%s updated=%s total_entries=%s", created, updated, len(entries))
+    return rows
+
+
+@router.post("/{streamer_id}/remove-url", response_model=StreamerOut)
+async def remove_streamer_url(
+    streamer_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(get_current_user),
+    adapter: ExternalProcessAdapter = Depends(get_adapter),
+):
+    """Comment out URL in recorder config; keep row for later edit."""
+    streamer = await db.get(Streamer, streamer_id)
+    if not streamer:
+        raise HTTPException(status_code=404, detail="Not found")
+    await adapter.remove(streamer_id, streamer.name)
+    streamer.enabled = False
+    streamer.status = StreamerStatus.idle
     await db.commit()
     await db.refresh(streamer)
     return streamer
@@ -106,6 +195,7 @@ async def start_streamer(
         raise HTTPException(status_code=404, detail="Not found")
     streamer.enabled = True
     streamer.status = StreamerStatus.recording
+    await sync_recorder_cookies(db)
     await adapter.start(streamer)
     await db.commit()
     await db.refresh(streamer)

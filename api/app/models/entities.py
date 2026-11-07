@@ -99,7 +99,9 @@ class RecordingFile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     task: Mapped["RecordingTask | None"] = relationship(back_populates="files")
-    upload_jobs: Mapped[list["UploadJob"]] = relationship(back_populates="file")
+    upload_jobs: Mapped[list["UploadJob"]] = relationship(
+        back_populates="file", cascade="all, delete-orphan"
+    )
 
 
 class UploadJob(Base):
@@ -109,7 +111,10 @@ class UploadJob(Base):
     file_id: Mapped[int] = mapped_column(ForeignKey("recording_files.id"), index=True)
     status: Mapped[UploadStatus] = mapped_column(Enum(UploadStatus), default=UploadStatus.pending)
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    user_initiated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bytes_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bytes_uploaded: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

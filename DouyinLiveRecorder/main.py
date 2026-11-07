@@ -606,14 +606,29 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                             else:
                                 logger.error("错误信息: 网络异常，请检查网络是否能正常访问TikTok平台")
 
-                    elif record_url.find("https://live.kuaishou.com/") > -1:
+                    elif "live.kuaishou.com" in record_url:
                         platform = '快手直播'
                         with semaphore:
-                            json_data = asyncio.run(spider.get_kuaishou_stream_data(
+                            json_data = asyncio.run(spider.get_kuaishou_stream_data3(
                                 url=record_url,
                                 proxy_addr=proxy_address,
                                 cookies=ks_cookie))
+                            if not json_data or not json_data.get("flv_url_list"):
+                                json_data = asyncio.run(spider.get_kuaishou_stream_data2(
+                                    url=record_url,
+                                    proxy_addr=proxy_address,
+                                    cookies=ks_cookie))
+                            if not json_data:
+                                eid = record_url.rstrip('/').split('/u/')[-1].split('?')[0]
+                                json_data = {"type": 2, "anchor_name": eid, "is_live": False}
+                            if not json_data.get("anchor_name"):
+                                eid = record_url.rstrip('/').split('/u/')[-1].split('?')[0]
+                                json_data["anchor_name"] = eid
                             port_info = asyncio.run(stream.get_kuaishou_stream_url(json_data, record_quality))
+                            if not ks_cookie.strip():
+                                logger.warning(
+                                    "快手 Cookie 未配置：在 config.ini [Cookie] 填写「快手cookie」或在 Web 设置保存后执行 sync-recorder-cookies"
+                                )
 
                     elif record_url.find("https://www.huya.com/") > -1:
                         platform = '虎牙直播'
@@ -1990,6 +2005,9 @@ while True:
                     delete_line(url_config_file, origin_line)
 
                 url = 'https://' + url if '://' not in url else url
+                url_m = re.search(r'https?://[^\s,，]+', url)
+                if url_m:
+                    url = url_m.group(0)
                 url_host = url.split('/')[2]
 
                 platform_host = [
@@ -1997,6 +2015,7 @@ while True:
                     'v.douyin.com',
                     'www.douyin.com',
                     'live.kuaishou.com',
+                    'v.kuaishou.com',
                     'www.huya.com',
                     'www.douyu.com',
                     'www.yy.com',

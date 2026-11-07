@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.db import async_session
 from app.services.cleanup import enforce_disk_watermark
 from app.services.scanner_state import run_full_scan
+from app.lifespan import cancel_legacy_auto_upload_jobs
 from app.services.upload import process_pending_uploads
 
 logging.basicConfig(
@@ -21,6 +22,7 @@ logger = logging.getLogger("live_admin.worker")
 async def run_loop() -> None:
     settings = get_settings()
     logger.info("worker started scan_interval=%ss recordings=%s", settings.scan_interval_seconds, settings.recordings_dir)
+    await cancel_legacy_auto_upload_jobs()
     while True:
         async with async_session() as db:
             try:

@@ -171,7 +171,11 @@ async def test_download_link_post(client, auth_headers, sealed_file_in_recording
         await db.commit()
         fid = rec.id
 
-    resp = await client.post(f"/files/{fid}/download-link", headers=auth_headers, json={"ttl_hours": 24})
+    resp = await client.post(
+        f"/files/{fid}/download-link",
+        headers={**auth_headers, "X-Forwarded-Host": "s.gitxx.xyz", "X-Forwarded-Proto": "https"},
+        json={"ttl_hours": 24},
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert data["url"].startswith("https://s.gitxx.xyz/api/files/")

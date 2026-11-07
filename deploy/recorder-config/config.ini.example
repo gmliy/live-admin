@@ -1,0 +1,7 @@
+# 复制到 DouyinLiveRecorder/config/config.ini 后由后台「设置 → 同步 Cookie」覆盖 Cookie 段
+[Cookie]
+抖音cookie =
+快手cookie =
+
+[录制设置]
+循环时间(秒) = 120

@@ -10,4 +10,6 @@ htmlcov/
 pgdata/
 DouyinLiveRecorder/config/
 DouyinLiveRecorder/downloads/
+*.tsbuildinfo
+deploy/host-agent/lib/__pycache__/
 DouyinLiveRecorder/.venv/

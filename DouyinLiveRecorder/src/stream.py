@@ -155,15 +155,19 @@ async def get_tiktok_stream_url(json_data: dict, video_quality: str, proxy_addr:
 
 @trace_error_decorator
 async def get_kuaishou_stream_url(json_data: dict, video_quality: str) -> dict:
-    if json_data['type'] == 1 and not json_data["is_live"]:
+    if not json_data:
+        return {"type": 1, "anchor_name": "", "is_live": False}
+    if json_data.get("type") == 1 and not json_data.get("is_live"):
         return json_data
-    live_status = json_data['is_live']
+    live_status = bool(json_data.get("is_live"))
 
     result = {
         "type": 2,
-        "anchor_name": json_data['anchor_name'],
+        "anchor_name": json_data.get("anchor_name") or "快手直播",
         "is_live": live_status,
     }
+    if not live_status:
+        return result
 
     if live_status:
         quality_mapping_bit = {'OD': 99999, 'BD': 4000, 'UHD': 2000, 'HD': 1000, 'SD': 800, 'LD': 600}

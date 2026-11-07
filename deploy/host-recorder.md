@@ -38,14 +38,14 @@ python main.py
 每行一条直播间，示例：
 
 ```ini
-https://v.douyin.com/xxxx/ 0@3.com :origin,主播: 主播名称
+原画,https://v.douyin.com/xxxx/,主播: 主播名称
+原画,https://live.kuaishou.com/u/用户名,主播: 快手主播
 ```
 
-- **一行一个链接**；空行忽略。
+- **一行一个链接**；逗号可为半角或全角；**勿**在 URL 后拼接 `0@3.com` 等（会导致快手/抖音请求失败）。
+- 快手必须使用 **PC 端** `https://live.kuaishou.com/u/...`，不要用短视频分享链接。
 - **暂停监测/录制**：在行首加 `#`（DouyinLiveRecorder 每轮循环会跳过以 `#` 开头的行）。
 - 本后台「停止」主播时，适配器会在对应行前加 `#`，而不是删行。
-
-后台写入格式与仓库内现有 `config/URL_config.ini` 相同（URL + `0@3.com`/`0@4.com` + 清晰度 + `,主播: 名称`）。
 
 ## 后台添加/停止主播后如何生效
 
@@ -73,6 +73,16 @@ docker compose up -d postgres api worker web
 - `RECORDER_CONFIG_PATH=/recorder/config/URL_config.ini`
 - `FAKE_RECORDER=0`
 
+## 快手 Cookie（必配）
+
+宿主机 `config/config.ini` 里 **`快手cookie` 为空时**，`live.kuaishou.com` 页面不会返回流地址，录制会出现 `Expecting value` / `anchor_name` 等错误。
+
+1. 浏览器登录 [live.kuaishou.com](https://live.kuaishou.com)，F12 复制站点 Cookie。
+2. Web 后台「设置」→ **快手 Cookie**（`kuaishou_cookie`）保存 → 会自动写入 `DouyinLiveRecorder/config/config.ini`。
+3. 重启 tmux 中的 `python main.py`。
+
+直播间地址：`https://live.kuaishou.com/u/5434722900`（或短链，后台会自动解析）。
+
 ## 自检
 
 ```bash
@@ -81,4 +91,5 @@ curl -sS http://127.0.0.1:8000/health
 
 # 添加主播后查看 ini 是否更新
 cat /root/live-admin/DouyinLiveRecorder/config/URL_config.ini
+grep 快手cookie /root/live-admin/DouyinLiveRecorder/config/config.ini | head -c 40
 ```

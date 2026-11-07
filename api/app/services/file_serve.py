@@ -42,18 +42,19 @@ def content_type_for(path: Path) -> str:
     return guessed or "application/octet-stream"
 
 
-def content_disposition_filename(path: Path) -> str:
+def content_disposition(path: Path, *, inline: bool) -> str:
     from urllib.parse import quote
 
     name = path.name
-    return f"attachment; filename*=UTF-8''{quote(name)}"
+    disp = "inline" if inline else "attachment"
+    return f"{disp}; filename*=UTF-8''{quote(name)}"
 
 
-def file_download_response(path: Path, request: Request) -> Response:
+def file_download_response(path: Path, request: Request, *, inline: bool = False) -> Response:
     media = content_type_for(path)
     headers = {
         "Accept-Ranges": "bytes",
-        "Content-Disposition": content_disposition_filename(path),
+        "Content-Disposition": content_disposition(path, inline=inline),
     }
     size = path.stat().st_size
     range_header = request.headers.get("range")

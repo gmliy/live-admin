@@ -32,7 +32,6 @@ async def test_fake_recorder_pipeline(client, auth_headers, tmp_path, monkeypatc
         get_settings.cache_clear()
         from app.services.r2 import get_s3_client
 
-        get_s3_client.cache_clear()
 
         async with async_session() as db:
             db.add(Streamer(name="测试主播", platform=Platform.douyin, url="https://x", quality="origin"))
@@ -45,6 +44,17 @@ async def test_fake_recorder_pipeline(client, auth_headers, tmp_path, monkeypatc
         async with async_session() as db:
             await ingest_sealed_files(db)
             assert await ingest_sealed_files(db) >= 1
+
+        files_list = await client.get("/files", headers=auth_headers)
+        file_id = files_list.json()[0]["id"]
+        enq = await client.post(
+            "/files/enqueue-upload",
+            headers=auth_headers,
+            json={"file_ids": [file_id]},
+        )
+        assert enq.status_code == 200
+
+        async with async_session() as db:
             await process_pending_uploads(db)
 
         files = await client.get("/files", headers=auth_headers)

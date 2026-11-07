@@ -31,6 +31,8 @@ services:
         condition: service_healthy
     expose:
       - "8000"
+    ports:
+      - "127.0.0.1:8000:8000"
 
   worker:
     build:
@@ -68,6 +70,8 @@ services:
       context: ./web
     expose:
       - "80"
+    ports:
+      - "127.0.0.1:8081:80"
 
   caddy:
     image: caddy:2-alpine

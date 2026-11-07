@@ -23,10 +23,33 @@ def verify_download(file_id: int, exp: int, sig: str) -> bool:
     return hmac.compare_digest(expected, sig)
 
 
-def build_public_download_url(file_id: int, exp: int) -> str:
-    base = get_settings().public_download_base_url.rstrip("/")
+def public_base_url(forwarded_proto: str | None, forwarded_host: str | None) -> str:
+    if forwarded_host:
+        proto = (forwarded_proto or "https").split(",")[0].strip()
+        host = forwarded_host.split(",")[0].strip()
+        return f"{proto}://{host}"
+    return get_settings().public_download_base_url.rstrip("/")
+
+
+def _api_prefix(forwarded_host: str | None) -> str:
+    """Nginx exposes /api/* but uvicorn serves /files at repo root — omit /api on direct :8000."""
+    host = (forwarded_host or "").split(",")[0].strip().lower()
+    if host.endswith(":8000") or host.startswith("localhost:8000") or host.startswith("127.0.0.1:8000"):
+        return ""
+    return "/api"
+
+
+def build_public_download_url(
+    file_id: int,
+    exp: int,
+    *,
+    forwarded_proto: str | None = None,
+    forwarded_host: str | None = None,
+) -> str:
+    base = public_base_url(forwarded_proto, forwarded_host).rstrip("/")
     sig = sign_download(file_id, exp)
-    return f"{base}/api/files/{file_id}/download?exp={exp}&sig={sig}"
+    prefix = _api_prefix(forwarded_host)
+    return f"{base}{prefix}/files/{file_id}/download?exp={exp}&sig={sig}"
 
 
 def expires_at_iso(exp: int) -> str:

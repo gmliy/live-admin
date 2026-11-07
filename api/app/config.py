@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     upload_concurrency: int = 2
     upload_rate_limit_mbps: float = 10.0
     upload_max_retries: int = 5
+    auto_upload_on_seal: bool = False
 
     r2_endpoint_url: str = ""
     r2_access_key_id: str = ""
@@ -36,13 +37,16 @@ class Settings(BaseSettings):
     r2_bucket_name: str = ""
     r2_region: str = "auto"
 
-    default_storage_policy: str = "both"
+    default_storage_policy: str = "local"
     disk_high_watermark_gb: float = 50.0
     disk_low_watermark_gb: float = 40.0
 
     download_signing_key: str = ""
     public_download_base_url: str = "https://s.gitxx.xyz"
     download_link_ttl_hours: int = 24
+
+    douyin_cookie: str = ""
+    kuaishou_cookie: str = ""
 
     host_agent_url: str = ""
     host_agent_token: str = ""

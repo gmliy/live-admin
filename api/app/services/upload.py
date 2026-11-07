@@ -1,9 +1,10 @@
 import asyncio
-import hashlib
-import os
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+
+from fastapi import HTTPException
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +13,10 @@ from app.config import get_settings
 from app.models import RecordingFile, SettingsRow, StoragePolicy, UploadJob
 from app.models.entities import StorageLocation, UploadStatus
 from app.services.events import publish
-from app.services.r2 import get_s3_client, object_key_for_file
+from app.db import async_session
+from app.services.file_serve import resolve_recording_path
+from app.services.r2 import client_for_config, object_key_for_file
+from app.services.r2_config import load_r2_settings
 
 _upload_sem: asyncio.Semaphore | None = None
 _last_upload_end = 0.0
@@ -51,11 +55,21 @@ async def _default_policy(db: AsyncSession) -> StorageLocation:
         return StorageLocation.both
 
 
-def _multipart_upload(client, bucket: str, key: str, path: Path) -> str:
+def _multipart_upload(
+    client,
+    bucket: str,
+    key: str,
+    path: Path,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> str:
     size = path.stat().st_size
+    if on_progress:
+        on_progress(0, size)
     if size < 8 * 1024 * 1024:
         with path.open("rb") as f:
             client.put_object(Bucket=bucket, Key=key, Body=f)
+        if on_progress:
+            on_progress(size, size)
         head = client.head_object(Bucket=bucket, Key=key)
         return head.get("ETag", "")
 
@@ -64,6 +78,7 @@ def _multipart_upload(client, bucket: str, key: str, path: Path) -> str:
     parts = []
     part = 1
     chunk = 8 * 1024 * 1024
+    uploaded = 0
     try:
         with path.open("rb") as f:
             while True:
@@ -77,6 +92,9 @@ def _multipart_upload(client, bucket: str, key: str, path: Path) -> str:
                     UploadId=upload_id,
                     Body=data,
                 )
+                uploaded += len(data)
+                if on_progress:
+                    on_progress(uploaded, size)
                 parts.append({"ETag": resp["ETag"], "PartNumber": part})
                 part += 1
         result = client.complete_multipart_upload(
@@ -91,53 +109,101 @@ def _multipart_upload(client, bucket: str, key: str, path: Path) -> str:
         raise
 
 
-async def enqueue_upload(db: AsyncSession, file_id: int) -> None:
-    existing = await db.execute(
-        select(UploadJob).where(UploadJob.file_id == file_id, UploadJob.status != UploadStatus.failed)
+async def _set_upload_progress(job_id: int, uploaded: int, total: int) -> None:
+    async with async_session() as db:
+        job = await db.get(UploadJob, job_id)
+        if not job:
+            return
+        job.bytes_total = total
+        job.bytes_uploaded = uploaded
+        job.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+
+
+async def enqueue_upload(db: AsyncSession, file_id: int, *, user_initiated: bool = True) -> UploadJob | None:
+    if not user_initiated and not get_settings().auto_upload_on_seal:
+        return None
+    result = await db.execute(
+        select(UploadJob).where(UploadJob.file_id == file_id).order_by(UploadJob.id.desc()).limit(1)
     )
-    if existing.scalar_one_or_none():
-        return
-    db.add(UploadJob(file_id=file_id))
+    existing = result.scalar_one_or_none()
+    if existing:
+        if existing.status in (UploadStatus.pending, UploadStatus.uploading):
+            if user_initiated:
+                existing.user_initiated = True
+                return existing
+            return None
+        if existing.status == UploadStatus.done:
+            return None
+        if existing.status == UploadStatus.failed:
+            existing.status = UploadStatus.pending
+            existing.last_error = None
+            existing.bytes_uploaded = None
+            existing.bytes_total = None
+            existing.user_initiated = user_initiated
+            return existing
+    job = UploadJob(file_id=file_id, user_initiated=user_initiated)
+    db.add(job)
+    return job
 
 
 async def process_upload_job(db: AsyncSession, job: UploadJob) -> None:
     settings = get_settings()
-    client, bucket = get_s3_client()
+    if not job.user_initiated and not settings.auto_upload_on_seal:
+        job.status = UploadStatus.failed
+        job.last_error = "非手动上传任务已停用，请在文件库勾选后上传"
+        await db.commit()
+        return
+    cfg = await load_r2_settings(db)
+    client, bucket = client_for_config(cfg)
     if not client:
         job.status = UploadStatus.failed
-        job.last_error = "R2 not configured"
+        job.last_error = "R2 未配置：请在设置页填写 Cloudflare R2"
         job.retry_count += 1
         return
 
     rec = await db.get(RecordingFile, job.file_id)
     if not rec or not rec.sealed:
         job.status = UploadStatus.failed
-        job.last_error = "File not sealed"
+        job.last_error = "文件未封口或不存在"
         return
 
-    path = Path(rec.path)
-    if not path.is_file():
+    try:
+        path = resolve_recording_path(rec.path)
+    except HTTPException:
         job.status = UploadStatus.failed
-        job.last_error = "Missing local file"
+        job.last_error = "本地录制文件不存在或路径无效"
         return
 
     async with _get_sem():
         job.status = UploadStatus.uploading
+        total = path.stat().st_size
+        job.bytes_total = total
+        job.bytes_uploaded = 0
         await db.commit()
         key = object_key_for_file(rec.id, path.name)
+        loop = asyncio.get_running_loop()
+        job_id = job.id
+
+        def on_progress(uploaded: int, total_bytes: int) -> None:
+            asyncio.run_coroutine_threadsafe(_set_upload_progress(job_id, uploaded, total_bytes), loop)
+
         try:
-            await _rate_wait(path.stat().st_size)
-            etag = await asyncio.to_thread(_multipart_upload, client, bucket, key, path)
+            await _rate_wait(total)
+            etag = await asyncio.to_thread(_multipart_upload, client, bucket, key, path, on_progress)
             local_hash = rec.checksum_sha256 or ""
             if etag and local_hash:
                 pass
             job.status = UploadStatus.done
+            job.bytes_uploaded = job.bytes_total
             policy = await _default_policy(db)
-            if policy in (StorageLocation.r2, StorageLocation.both):
-                rec.storage_location = StorageLocation.both if policy == StorageLocation.both else StorageLocation.r2
             if policy == StorageLocation.r2:
                 path.unlink(missing_ok=True)
                 rec.storage_location = StorageLocation.r2
+            elif policy == StorageLocation.both:
+                rec.storage_location = StorageLocation.both
+            else:
+                rec.storage_location = StorageLocation.both
             await publish("upload.done", {"job_id": job.id, "file_id": rec.id, "key": key})
         except Exception as exc:
             job.retry_count += 1
@@ -154,7 +220,13 @@ async def process_upload_job(db: AsyncSession, job: UploadJob) -> None:
 
 async def process_pending_uploads(db: AsyncSession) -> int:
     result = await db.execute(
-        select(UploadJob).where(UploadJob.status == UploadStatus.pending).order_by(UploadJob.id).limit(10)
+        select(UploadJob)
+        .where(
+            UploadJob.status == UploadStatus.pending,
+            UploadJob.user_initiated.is_(True),
+        )
+        .order_by(UploadJob.id)
+        .limit(10)
     )
     jobs = list(result.scalars().all())
     for job in jobs:

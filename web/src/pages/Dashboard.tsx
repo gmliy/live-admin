@@ -35,16 +35,16 @@ export function DashboardPage() {
     ],
   ];
   return (
-    <div className="max-w-full overflow-x-hidden">
-      <h1 className="text-xl md:text-2xl font-semibold mb-4">仪表盘</h1>
+    <div className="page-shell overflow-x-hidden">
+      <h1 className="page-title mb-6">仪表盘</h1>
       {data?.scanner_last_error && (
-        <p className="text-sm text-red-500 mb-3 break-all">扫描错误：{data.scanner_last_error}</p>
+        <p className="text-sm text-red-600 mb-4 break-all surface-card px-3 py-2">扫描错误：{data.scanner_last_error}</p>
       )}
       <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map(([k, v]) => (
-          <div key={k} className="rounded-lg border border-border bg-card p-4">
+          <div key={k} className="surface-card p-4">
             <p className="text-sm text-muted-foreground">{k}</p>
-            <p className="text-xl md:text-2xl font-semibold mt-1 break-all">{v}</p>
+            <p className="text-xl font-semibold tracking-tight mt-1 break-all">{v}</p>
           </div>
         ))}
       </div>

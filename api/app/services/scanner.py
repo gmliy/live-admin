@@ -30,9 +30,11 @@ def _sha256(path: Path) -> str:
 
 
 def _match_streamer(streamers: list[Streamer], path: Path) -> Streamer | None:
+    """Match host DouyinLiveRecorder layout, e.g. downloads/抖音直播/主播名/xxx.ts"""
     parts = path.parts
+    parent = path.parent.name
     for s in streamers:
-        if s.name in parts or s.name in path.name:
+        if s.name == parent or s.name in parts or s.name in path.name:
             return s
     return None
 

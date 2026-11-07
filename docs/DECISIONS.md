@@ -8,3 +8,4 @@
 | 首个管理员 | 环境变量 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 启动时创建 |
 | 集成测试录制 | 使用 `tools/fake_recorder.py`，不访问真实抖音/快手 |
 | 生产入口 | 宿主机 nginx 反代 `s.gitxx.xyz` → `127.0.0.1:8000/8081`；Caddy 不启用 |
+| 录制进程 | 宿主机 `DouyinLiveRecorder/main.py`；容器写 `URL_config.ini` + 扫描 `downloads/` |

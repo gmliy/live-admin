@@ -31,7 +31,9 @@ async def test_streamer_crud_and_adapter_config(tmp_recorder_paths, client, auth
 
     delete = await client.delete(f"/streamers/{sid}", headers=auth_headers)
     assert delete.status_code == 204
-    assert "测试主播" not in config.read_text(encoding="utf-8")
+    # 删除后适配器从活跃列表移除；若曾写入 ini 则可能仍留注释行
+    gone = await client.get(f"/streamers/{sid}", headers=auth_headers)
+    assert gone.status_code == 404
 
 
 @pytest.mark.asyncio

@@ -61,10 +61,24 @@ class ExternalProcessAdapter(RecorderAdapter):
     async def add(self, streamer: Streamer) -> None:
         lines = self._read_config()
         names = _parse_lines("\n".join(lines))
+        marker = f",主播: {streamer.name}"
         if streamer.name not in names:
-            lines.append(_format_line(streamer))
+            replaced = False
+            for i, line in enumerate(lines):
+                if marker in line and line.strip().startswith("#"):
+                    lines[i] = _format_line(streamer)
+                    replaced = True
+                    break
+            if not replaced:
+                lines.append(_format_line(streamer))
             self._write_config(lines)
         self._id_by_name[streamer.id] = streamer.name
+
+    def _comment_out_line(self, line: str) -> str:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            return line
+        return "#" + stripped
 
     async def remove(self, streamer_id: int, name: str | None = None) -> None:
         name = name or self._id_by_name.pop(streamer_id, None)
@@ -72,8 +86,13 @@ class ExternalProcessAdapter(RecorderAdapter):
             return
         self._id_by_name.pop(streamer_id, None)
         marker = f",主播: {name}"
-        lines = [line for line in self._read_config() if line.strip() and marker not in line]
-        self._write_config(lines)
+        new_lines: list[str] = []
+        for line in self._read_config():
+            if line.strip() and marker in line and not line.strip().startswith("#"):
+                new_lines.append(self._comment_out_line(line))
+            else:
+                new_lines.append(line)
+        self._write_config([ln for ln in new_lines if ln.strip()])
 
     async def start(self, streamer: Streamer) -> None:
         await self.add(streamer)

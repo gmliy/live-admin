@@ -8,7 +8,7 @@
 
 - **api**：FastAPI + PostgreSQL
 - **worker**：文件扫描 + 上传队列 + 磁盘水位清理
-- **recorder**：生产环境运行 DouyinLiveRecorder；测试/开发使用 `tools/fake_recorder.py`
+- **recorder**：生产在**宿主机**运行 `DouyinLiveRecorder/main.py`（见 [deploy/host-recorder.md](deploy/host-recorder.md)）；compose 内 `recorder` 服务仅测试用
 - **web**：Vite + React + Tailwind
 - **caddy**：可选，仅无宿主机 nginx 时（`profiles: caddy`）；与 Drupal 共存时请用 `deploy/nginx/`。
 
@@ -63,15 +63,11 @@ cd api && alembic upgrade head
 3. 确保 `.env` 中 `CORS_ORIGINS=https://s.gitxx.xyz`。
 4. HTTPS 在宿主机用 **certbot + nginx** 配置（不占用 Drupal 站点配置）。
 
-### 5. 真实录制（非假录制器）
+### 5. 宿主机录制（推荐）
 
-```bash
-# .env
-FAKE_RECORDER=0
-RECORDINGS_DIR=/data/recordings
-```
+在宿主机用 tmux 运行 `DouyinLiveRecorder/main.py`，容器挂载同一 `downloads/` 与 `config/`。步骤见 **[deploy/host-recorder.md](deploy/host-recorder.md)**。
 
-挂载 DouyinLiveRecorder，由 `recorder` 服务或宿主机运行 `DouyinLiveRecorder/main.py`；API 通过 `ExternalProcessAdapter` 维护 `config/URL_config.ini`。
+`.env`：`FAKE_RECORDER=0`，`RECORDINGS_DIR=/data/recordings`，`RECORDER_CONFIG_PATH=/recorder/config/URL_config.ini`。
 
 ## 本地开发
 

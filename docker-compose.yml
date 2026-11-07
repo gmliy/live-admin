@@ -19,9 +19,11 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveadmin}:${POSTGRES_PASSWORD:-liveadmin}@postgres:5432/${POSTGRES_DB:-liveadmin}
+      RECORDER_CONFIG_PATH: /recorder/config/URL_config.ini
+      RECORDINGS_DIR: /data/recordings
     volumes:
-      - recordings:/data/recordings
-      - ./DouyinLiveRecorder:/recorder:ro
+      - ./DouyinLiveRecorder/downloads:/data/recordings
+      - ./DouyinLiveRecorder:/recorder
     depends_on:
       postgres:
         condition: service_healthy
@@ -35,9 +37,11 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-liveadmin}:${POSTGRES_PASSWORD:-liveadmin}@postgres:5432/${POSTGRES_DB:-liveadmin}
+      RECORDER_CONFIG_PATH: /recorder/config/URL_config.ini
+      RECORDINGS_DIR: /data/recordings
     volumes:
-      - recordings:/data/recordings
-      - ./DouyinLiveRecorder:/recorder
+      - ./DouyinLiveRecorder/downloads:/data/recordings
+      - ./DouyinLiveRecorder:/recorder:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,9 +54,9 @@ services:
     environment:
       RECORDINGS_DIR: /data/recordings
       RECORDER_CONFIG_PATH: /recorder/config/URL_config.ini
-      FAKE_RECORDER: ${FAKE_RECORDER:-1}
+      FAKE_RECORDER: ${FAKE_RECORDER:-0}
     volumes:
-      - recordings:/data/recordings
+      - ./DouyinLiveRecorder/downloads:/data/recordings
       - ./DouyinLiveRecorder:/recorder
     profiles:
       - recorder
@@ -80,6 +84,5 @@ services:
 
 volumes:
   pgdata:
-  recordings:
   caddy_data:
   caddy_config:

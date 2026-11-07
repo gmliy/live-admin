@@ -19,7 +19,8 @@ cp .env.example .env
 cd /root/live-admin
 docker compose config          # 校验合成配置
 docker compose up -d --build postgres api worker web
-docker compose --profile recorder up -d --build recorder   # 可选：假/真录制器
+# 录制在宿主机运行 DouyinLiveRecorder/main.py，见 deploy/host-recorder.md
+# docker compose --profile recorder … 仅用于集成测试假录制器
 ```
 
 Caddy **默认不启动**（`profiles: caddy`）。仅调试 TLS 时可：`docker compose --profile caddy up -d caddy`（会与宿主机 nginx 端口冲突，勿在生产使用）。

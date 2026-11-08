@@ -2,7 +2,8 @@
 
 基于 [DouyinLiveRecorder](DouyinLiveRecorder/) 的单管理员直播录制后台：**主播配置**、本地入库、**手动上传 Cloudflare R2**、Web 管理（简约 UI）。
 
-> **新服务器部署**：直接看 **[deploy/QUICKSTART.md](deploy/QUICKSTART.md)**（`git clone` → `.env` → `docker compose up` → 宿主机 `main.py`）。
+> **新服务器从零安装（逐步操作）**：**[deploy/INSTALL.md](deploy/INSTALL.md)**  
+> 命令速查：**[deploy/QUICKSTART.md](deploy/QUICKSTART.md)**
 
 示例生产域名：**https://s.gitxx.xyz**（可自行替换）。
 
@@ -38,7 +39,7 @@ pip install -r requirements.txt
 tmux new -s recorder -d 'source .venv/bin/activate && python main.py'
 ```
 
-完整步骤、nginx/Caddy、升级与排障：**[deploy/QUICKSTART.md](deploy/QUICKSTART.md)**。
+完整安装步骤：**[deploy/INSTALL.md](deploy/INSTALL.md)**。速查命令：**[deploy/QUICKSTART.md](deploy/QUICKSTART.md)**。
 
 与已有 nginx（如 Drupal）共存：**[deploy/README.md](deploy/README.md)**。  
 宿主机录制细节：**[deploy/host-recorder.md](deploy/host-recorder.md)**。
@@ -76,6 +77,7 @@ nginx 示例：`deploy/nginx/s.gitxx.xyz.conf`（改 `server_name` 即可）。
 
 - Worker 定时扫描，**入库不自动上传 R2**。
 - **文件库**勾选 → **上传到 R2**；**上传到 R2** 页查看进度、删除任务、重试失败。
+- R2 桶内路径：**`recordings/<主播名>/<文件名>`**（同一主播共用一个文件夹）。
 - **设置 → 存储策略**：控制上传成功后是否删除本地副本。
 
 排查扫描：`docs/FILES_DEBUG.md`。
@@ -105,7 +107,8 @@ docker compose config
 
 | 文档 | 内容 |
 |------|------|
-| [deploy/QUICKSTART.md](deploy/QUICKSTART.md) | 新机器从零部署 |
+| [deploy/INSTALL.md](deploy/INSTALL.md) | **新服务器逐步安装（推荐）** |
+| [deploy/QUICKSTART.md](deploy/QUICKSTART.md) | 部署命令速查 |
 | [deploy/README.md](deploy/README.md) | nginx 与 Drupal 共存 |
 | [deploy/host-recorder.md](deploy/host-recorder.md) | tmux、URL_config、Cookie |
 | [docs/SPEC.md](docs/SPEC.md) | 需求规格 |

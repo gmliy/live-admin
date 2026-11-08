@@ -1,7 +1,42 @@
+import re
+from pathlib import Path
+
 import boto3
 from botocore.client import Config
 
 from app.services.r2_config import R2Config
+
+_R2_ROOT = "recordings"
+
+
+def _sanitize_folder_name(name: str) -> str:
+    name = (name or "").strip() or "未关联主播"
+    name = re.sub(r'[/\\#%\[\]\{\}\^`"<>|]+', "_", name)
+    name = re.sub(r"\s+", " ", name).strip()
+    return name[:180] or "未关联主播"
+
+
+def streamer_folder_from_path(db_path: str) -> str | None:
+    """从本地相对路径推断主播目录名，如 抖音直播/主播名/xxx.mp4。"""
+    parts = Path(db_path.replace("\\", "/")).parts
+    if len(parts) >= 2:
+        return parts[-2]
+    return None
+
+
+def object_key_for_file(
+    filename: str,
+    *,
+    streamer_name: str | None = None,
+    db_path: str | None = None,
+) -> str:
+    """
+    桶内统一前缀 recordings/，每个主播一个子文件夹，文件名为录制文件名。
+    """
+    folder = streamer_name or (streamer_folder_from_path(db_path or "") if db_path else None)
+    folder = _sanitize_folder_name(folder or "未关联主播")
+    basename = Path(filename.replace("\\", "/")).name or "file.bin"
+    return f"{_R2_ROOT}/{folder}/{basename}"
 
 
 def client_for_config(cfg: R2Config):

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import RecordingFile, SettingsRow, StoragePolicy, UploadJob
+from app.models import RecordingFile, SettingsRow, StoragePolicy, Streamer, UploadJob
 from app.models.entities import StorageLocation, UploadStatus
 from app.services.events import publish
 from app.db import async_session
@@ -181,7 +181,15 @@ async def process_upload_job(db: AsyncSession, job: UploadJob) -> None:
         job.bytes_total = total
         job.bytes_uploaded = 0
         await db.commit()
-        key = object_key_for_file(rec.id, path.name)
+        streamer_name: str | None = None
+        if rec.streamer_id:
+            streamer = await db.get(Streamer, rec.streamer_id)
+            streamer_name = streamer.name if streamer else None
+        key = object_key_for_file(
+            path.name,
+            streamer_name=streamer_name,
+            db_path=rec.path,
+        )
         loop = asyncio.get_running_loop()
         job_id = job.id
 

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_db
-from app.models import RecordingFile, UploadJob, User
+from app.models import RecordingFile, Streamer, UploadJob, User
 from app.security import get_current_user, optional_current_user
 from app.services.download_sign import build_public_download_url, expires_at_iso, verify_download
 from app.services.file_serve import file_download_response, resolve_recording_path
@@ -237,7 +237,15 @@ async def presign_r2(
     client, bucket = client_for_config(cfg)
     if not client or not bucket:
         raise HTTPException(status_code=503, detail="R2 not configured")
-    key = object_key_for_file(rec.id, Path(rec.path).name)
+    streamer_name: str | None = None
+    if rec.streamer_id:
+        streamer = await db.get(Streamer, rec.streamer_id)
+        streamer_name = streamer.name if streamer else None
+    key = object_key_for_file(
+        Path(rec.path).name,
+        streamer_name=streamer_name,
+        db_path=rec.path,
+    )
     url = client.generate_presigned_url(
         "get_object",
         Params={"Bucket": bucket, "Key": key},

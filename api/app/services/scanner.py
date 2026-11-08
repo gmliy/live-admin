@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -89,9 +90,10 @@ def is_sealed_for_ingest(path: Path, seal_idle: float) -> bool:
 def _db_path_key(path: Path, root: Path) -> str:
     resolved = path.resolve()
     try:
-        return str(resolved.relative_to(root))
+        rel = resolved.relative_to(root)
     except ValueError:
-        return str(resolved)
+        rel = resolved
+    return str(rel).replace("\\", "/")
 
 
 def _normalize_known_path(path_str: str, root: Path) -> str:
@@ -122,6 +124,12 @@ async def _ingest_one(
     rel = _db_path_key(path, root)
     if rel in known:
         return False
+    exists = (
+        await db.execute(select(RecordingFile.id).where(RecordingFile.path == rel).limit(1))
+    ).scalar_one_or_none()
+    if exists is not None:
+        known.add(rel)
+        return False
     streamer = _match_streamer(streamers, path)
     checksum = _sha256(path)
     rec = RecordingFile(
@@ -133,8 +141,13 @@ async def _ingest_one(
         sealed=True,
         sealed_at=datetime.now(timezone.utc),
     )
-    db.add(rec)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(rec)
+            await db.flush()
+    except IntegrityError:
+        known.add(rel)
+        return False
     known.add(rel)
     await publish(
         "file.sealed",
@@ -176,11 +189,17 @@ async def ingest_paths(db: AsyncSession, paths: list[str]) -> int:
 
 
 async def ingest_sealed_files(db: AsyncSession) -> int:
+    from app.services.dedupe_files import dedupe_recording_files
+
     settings = get_settings()
     root = Path(settings.recordings_dir).resolve()
     if not root.exists():
         logger.warning("recordings dir missing: %s", root)
         return 0
+    try:
+        await dedupe_recording_files(db)
+    except Exception:
+        logger.exception("dedupe recording_files failed")
     seal_idle = float(settings.seal_idle_seconds)
     result = await db.execute(select(Streamer))
     streamers = list(result.scalars().all())

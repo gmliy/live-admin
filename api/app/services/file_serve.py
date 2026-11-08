@@ -17,8 +17,7 @@ _MEDIA = {
 _RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
 
 
-def resolve_recording_path(db_path: str) -> Path:
-    """Resolve DB path to a file under RECORDINGS_DIR; 404 on traversal or missing."""
+def _resolve_under_root(db_path: str) -> Path:
     root = Path(get_settings().recordings_dir).resolve()
     candidate = Path(db_path)
     if not candidate.is_absolute():
@@ -29,9 +28,27 @@ def resolve_recording_path(db_path: str) -> Path:
         candidate.relative_to(root)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not available")
-    if not candidate.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not available")
     return candidate
+
+
+def resolve_recording_path(db_path: str, *, prefer_mp4: bool = True) -> Path:
+    """Resolve DB path to a file under RECORDINGS_DIR; 404 on traversal or missing."""
+    candidate = _resolve_under_root(db_path)
+    if candidate.is_file():
+        if prefer_mp4 and candidate.suffix.lower() == ".ts":
+            mp4 = candidate.with_suffix(".mp4")
+            if mp4.is_file() and mp4.stat().st_size > 0:
+                return mp4
+        return candidate
+    if candidate.suffix.lower() == ".ts":
+        mp4 = candidate.with_suffix(".mp4")
+        if mp4.is_file() and mp4.stat().st_size > 0:
+            return mp4
+    if candidate.suffix.lower() == ".mp4":
+        ts = candidate.with_suffix(".ts")
+        if ts.is_file() and ts.stat().st_size > 0:
+            return ts
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not available")
 
 
 def content_type_for(path: Path) -> str:

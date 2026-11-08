@@ -252,6 +252,20 @@ docker compose --profile caddy up -d --build caddy
 
 ---
 
+### 录制完成自动 MP4
+
+宿主机 `DouyinLiveRecorder/config/config.ini` 中建议：
+
+```ini
+视频保存格式ts|mkv|flv|mp4|mp3音频|m4a音频 = ts
+录制完成后自动转为mp4格式 = 是
+追加格式后删除原文件 = 是
+```
+
+需已安装 **ffmpeg**（`which ffmpeg`）。直播正常结束时 ffmpeg 有时以非 0 退出，本仓库已修补 `main.py` 仍会转码；若仍剩 `.ts`，**worker** 会在扫描时对已封口片段自动 remux 为 `.mp4`（`.env` 中 `WORKER_TS_TO_MP4=true`）。
+
+修改 `config.ini` 后请在 tmux 中 **重启** `python main.py`。
+
 ## 第 8 步：宿主机启动录制程序
 
 容器与宿主机**共用目录**：
@@ -296,6 +310,14 @@ python main.py
 2. **文件库** 勾选已封口文件 → **上传到 R2**  
 3. **上传到 R2** 页查看进度；失败可重试或 **删除任务**（不删本地文件）  
 4. R2 桶内目录：`recordings/<主播名称>/<录制文件名>`  
+5. **设置 → R2** 填 Endpoint / AK / SK / 桶名；**不要求**绑定公网自定义域名即可预览（使用预签名直连）
+
+### 9.1 预览与带宽
+
+- **本机播放**：流量走 **服务器出口**，小带宽 VPS 会慢或一直缓冲。  
+- **R2 播放**（上传成功后）：浏览器 **直连 Cloudflare**，一般比本机线路更稳，**不占 VPS 上行**。  
+- 600MB 级文件在网页里请 **等待元数据加载** 再点播放，或 **下载后用 VLC**。  
+- `.env` 中 `UPLOAD_RATE_LIMIT_MBPS=0` 表示上传不限速；该值**不限制**网页下载。
 
 ---
 
@@ -331,7 +353,8 @@ docker compose restart worker api
 |------|------|
 | 无法登录 | `.env` 中 `ADMIN_PASSWORD`；`docker compose logs api` |
 | 文件库为空 | `docker compose ps` 含 worker；录制目录是否有 mp4；点「立即扫描」 |
-| 上传排队不动 | worker 日志；设置里 R2；任务须在文件库手动提交 |
+| 上传排队不动 / 一直 0% | `docker compose logs worker`；R2 设置；上传页 `last_error`；完成后重试 |
+| 预览不能播 / 下载很慢 | 多为 **VPS 出口带宽**；改用 **R2 播放**；强刷页面；微信内置浏览器请换 Chrome |
 | 502 | `curl 127.0.0.1:8081`；nginx `proxy_pass` 端口 |
 | 快手不录 | 登录级 Cookie；同步 ini；重启 `main.py` |
 | CORS 错误 | `CORS_ORIGINS` 必须与浏览器地址栏完全一致（含 https） |

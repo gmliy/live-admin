@@ -2,10 +2,12 @@ import os
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
-os.environ.setdefault("JWT_SECRET", "test-jwt-secret")
-os.environ.setdefault("ADMIN_USERNAME", "admin")
-os.environ.setdefault("ADMIN_PASSWORD", "testpass")
+
+# Always isolate tests from docker-compose Postgres (avoid asyncpg "operation in progress").
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+os.environ["JWT_SECRET"] = "test-jwt-secret"
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "testpass"
 os.environ.setdefault("CORS_ORIGINS", "http://test")
 os.environ.setdefault("DOWNLOAD_SIGNING_KEY", "test-download-key")
 os.environ.setdefault("PUBLIC_DOWNLOAD_BASE_URL", "https://s.gitxx.xyz")

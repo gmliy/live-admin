@@ -228,6 +228,7 @@ def converts_mp4(converts_file_path: str, is_original_delete: bool = True) -> No
                     "-crf", "23",
                     "-vf", "format=yuv420p",
                     "-c:a", "copy",
+                    "-movflags", "+faststart",
                     "-f", "mp4", converts_file_path.rsplit('.', maxsplit=1)[0] + ".mp4",
                 ]
             else:
@@ -236,6 +237,7 @@ def converts_mp4(converts_file_path: str, is_original_delete: bool = True) -> No
                     "ffmpeg", "-i", converts_file_path,
                     "-c:v", "copy",
                     "-c:a", "copy",
+                    "-movflags", "+faststart",
                     "-f", "mp4", converts_file_path.rsplit('.', maxsplit=1)[0] + ".mp4",
                 ]
             _output = subprocess.check_output(
@@ -450,18 +452,18 @@ def check_subprocess(record_name: str, record_url: str, ffmpeg_command: list, sa
 
     return_code = process.returncode
     stop_time = time.strftime('%Y-%m-%d %H:%M:%S')
+    # 直播断流时 ffmpeg 常为非 0 退出，仍需尝试 TS→MP4
+    if converts_to_mp4 and save_type == 'TS':
+        if split_video_by_time:
+            file_paths = utils.get_file_paths(os.path.dirname(save_file_path))
+            prefix = os.path.basename(save_file_path).rsplit('_', maxsplit=1)[0]
+            for path in file_paths:
+                if prefix in path and path.endswith('.ts'):
+                    threading.Thread(target=converts_mp4, args=(path, delete_origin_file)).start()
+        else:
+            threading.Thread(target=converts_mp4, args=(save_file_path, delete_origin_file)).start()
     if return_code == 0:
-        if converts_to_mp4 and save_type == 'TS':
-            if split_video_by_time:
-                file_paths = utils.get_file_paths(os.path.dirname(save_file_path))
-                prefix = os.path.basename(save_file_path).rsplit('_', maxsplit=1)[0]
-                for path in file_paths:
-                    if prefix in path:
-                        threading.Thread(target=converts_mp4, args=(path, delete_origin_file)).start()
-            else:
-                threading.Thread(target=converts_mp4, args=(save_file_path, delete_origin_file)).start()
         print(f"\n{record_name} {stop_time} 直播录制完成\n")
-
         if script_command:
             logger.debug("开始执行脚本命令!")
             if "python" in script_command:
@@ -483,9 +485,9 @@ def check_subprocess(record_name: str, record_url: str, ffmpeg_command: list, sa
             script_command = script_command.strip() + ' ' + ' '.join(params)
             run_script(script_command)
             logger.debug("脚本命令执行结束!")
-
-    else:
-        color_obj.print_colored(f"\n{record_name} {stop_time} 直播录制出错,返回码: {return_code}\n", color_obj.RED)
+    elif return_code is not None:
+        print(f"\n{record_name} {stop_time} 直播录制结束 (ffmpeg code {return_code})\n")
+        logger.warning("ffmpeg exit code %s for %s", return_code, record_name)
 
     recording.discard(record_name)
     return False

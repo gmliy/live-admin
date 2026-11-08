@@ -1,9 +1,24 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
-/** Rewrite signed URL to the page origin so /api routes work behind the same nginx host. */
-export function sameOriginSignedUrl(signedUrl: string): string {
-  const parsed = new URL(signedUrl, window.location.origin);
-  return `${window.location.origin}${parsed.pathname}${parsed.search}`;
+/** Prefer API playback_url; fall back to parsing absolute download url. */
+export function playbackUrlFromLink(link: { playback_url?: string; url: string }, inline = false): string {
+  if (link.playback_url) {
+    return link.playback_url;
+  }
+  const parsed = new URL(link.url, window.location.origin);
+  let path = `${parsed.pathname}${parsed.search}`;
+  if (inline && !path.includes("inline=")) {
+    path += path.includes("?") ? "&inline=true" : "?inline=true";
+  }
+  return path;
+}
+
+/** Full URL for copy / off-site download. */
+export function absoluteMediaUrl(pathOrUrl: string): string {
+  if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+    return pathOrUrl;
+  }
+  return `${window.location.origin}${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
 }
 
 export function getToken(): string | null {

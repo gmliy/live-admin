@@ -147,60 +147,68 @@ async def enqueue_upload(db: AsyncSession, file_id: int, *, user_initiated: bool
     return job
 
 
+async def _fail_upload_job(db: AsyncSession, job: UploadJob, message: str, *, bump_retry: bool = False) -> None:
+    job.status = UploadStatus.failed
+    job.last_error = message
+    if bump_retry:
+        job.retry_count += 1
+    job.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
+
 async def process_upload_job(db: AsyncSession, job: UploadJob) -> None:
     settings = get_settings()
     if not job.user_initiated and not settings.auto_upload_on_seal:
-        job.status = UploadStatus.failed
-        job.last_error = "非手动上传任务已停用，请在文件库勾选后上传"
-        await db.commit()
+        await _fail_upload_job(db, job, "非手动上传任务已停用，请在文件库勾选后上传")
         return
     cfg = await load_r2_settings(db)
     client, bucket = client_for_config(cfg)
     if not client:
-        job.status = UploadStatus.failed
-        job.last_error = "R2 未配置：请在设置页填写 Cloudflare R2"
-        job.retry_count += 1
+        await _fail_upload_job(
+            db,
+            job,
+            "R2 未配置：请在设置页填写 Cloudflare R2",
+            bump_retry=True,
+        )
         return
 
     rec = await db.get(RecordingFile, job.file_id)
     if not rec or not rec.sealed:
-        job.status = UploadStatus.failed
-        job.last_error = "文件未封口或不存在"
+        await _fail_upload_job(db, job, "文件未封口或不存在")
         return
 
     try:
         path = resolve_recording_path(rec.path)
     except HTTPException:
-        job.status = UploadStatus.failed
-        job.last_error = "本地录制文件不存在或路径无效"
+        await _fail_upload_job(db, job, "本地录制文件不存在或路径无效")
         return
 
     async with _get_sem():
-        job.status = UploadStatus.uploading
-        total = path.stat().st_size
-        job.bytes_total = total
-        job.bytes_uploaded = 0
-        await db.commit()
-        streamer_name: str | None = None
-        if rec.streamer_id:
-            streamer = await db.get(Streamer, rec.streamer_id)
-            streamer_name = streamer.name if streamer else None
-        key = object_key_for_file(
-            path.name,
-            streamer_name=streamer_name,
-            db_path=rec.path,
-        )
-        loop = asyncio.get_running_loop()
-        job_id = job.id
-
-        def on_progress(uploaded: int, total_bytes: int) -> None:
-            asyncio.run_coroutine_threadsafe(_set_upload_progress(job_id, uploaded, total_bytes), loop)
-
         try:
+            job.status = UploadStatus.uploading
+            total = path.stat().st_size
+            job.bytes_total = total
+            job.bytes_uploaded = 0
+            job.last_error = None
+            await db.commit()
+            streamer_name: str | None = None
+            if rec.streamer_id:
+                streamer = await db.get(Streamer, rec.streamer_id)
+                streamer_name = streamer.name if streamer else None
+            key = object_key_for_file(
+                path.name,
+                streamer_name=streamer_name,
+                db_path=rec.path,
+            )
+            loop = asyncio.get_running_loop()
+            job_id = job.id
+
+            def on_progress(uploaded: int, total_bytes: int) -> None:
+                asyncio.run_coroutine_threadsafe(_set_upload_progress(job_id, uploaded, total_bytes), loop)
+
             await _rate_wait(total)
             etag = await asyncio.to_thread(_multipart_upload, client, bucket, key, path, on_progress)
-            local_hash = rec.checksum_sha256 or ""
-            if etag and local_hash:
+            if etag and rec.checksum_sha256:
                 pass
             job.status = UploadStatus.done
             job.bytes_uploaded = job.bytes_total
@@ -226,7 +234,30 @@ async def process_upload_job(db: AsyncSession, job: UploadJob) -> None:
         await db.commit()
 
 
+async def recover_stale_uploading_jobs(db: AsyncSession, *, stale_seconds: int = 120) -> int:
+    """Upload jobs can stick on uploading if the process died mid-transfer."""
+    from datetime import timedelta
+
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=stale_seconds)
+    result = await db.execute(
+        select(UploadJob).where(
+            UploadJob.status == UploadStatus.uploading,
+            UploadJob.updated_at < cutoff,
+        )
+    )
+    n = 0
+    for job in result.scalars().all():
+        job.status = UploadStatus.pending
+        job.last_error = (job.last_error or "")[:400] or "上传中断，已自动重试"
+        job.updated_at = datetime.now(timezone.utc)
+        n += 1
+    if n:
+        await db.commit()
+    return n
+
+
 async def process_pending_uploads(db: AsyncSession) -> int:
+    await recover_stale_uploading_jobs(db)
     result = await db.execute(
         select(UploadJob)
         .where(

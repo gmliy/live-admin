@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
-import { copyTextToClipboardAsync, sameOriginSignedUrl, triggerBrowserDownload } from "../lib/download";
+import { absoluteMediaUrl, copyTextToClipboardAsync, playbackUrlFromLink, triggerBrowserDownload } from "../lib/download";
 import { Button } from "../components/ui/button";
 import { storageLocationLabel } from "../lib/storageLocation";
 
@@ -12,9 +12,16 @@ type FileRow = {
   size_bytes: number;
   storage_location: string;
   sealed: boolean;
+  is_mp4?: boolean;
 };
 
-type DownloadLink = { url: string; expires_at: string };
+type DownloadLink = {
+  url: string;
+  playback_url?: string;
+  playback_fallback_url?: string | null;
+  expires_at: string;
+  source?: "local" | "r2";
+};
 type ScannerStatus = {
   scanner_last_run: string | null;
   scanner_last_error: string | null;
@@ -29,6 +36,12 @@ export function FilesPage() {
   const [previewUrl, setPreviewUrl] = useState<Record<number, string>>({});
   const [activePreviewId, setActivePreviewId] = useState<number | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<number | null>(null);
+  const [previewExternalUrl, setPreviewExternalUrl] = useState<string | null>(null);
+  const [previewPlayError, setPreviewPlayError] = useState<string | null>(null);
+  const [previewSource, setPreviewSource] = useState<Record<number, "local" | "r2">>({});
+  const [previewMode, setPreviewMode] = useState<Record<number, "local" | "r2">>({});
+  const [previewFallbackUrl, setPreviewFallbackUrl] = useState<Record<number, string>>({});
+  const [previewTriedFallback, setPreviewTriedFallback] = useState<Record<number, boolean>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const copyInputRef = useRef<HTMLInputElement>(null);
@@ -74,15 +87,16 @@ export function FilesPage() {
       }),
     onSuccess: (d) => {
       qc.invalidateQueries({ queryKey: ["uploads"] });
+      qc.invalidateQueries({ queryKey: ["files"] });
       setSelected(new Set());
       const msg =
         d.queued > 0
-          ? `已加入上传队列 ${d.queued} 个，请到「上传」页查看进度`
+          ? `已加入上传队列 ${d.queued} 个，正在上传；若失败请到「上传」页看原因（常见：R2 未在设置里配置）`
           : d.skipped.length
             ? "未加入队列（可能已在云端或文件未封口）"
             : "未选择有效文件";
       setToast(msg);
-      window.setTimeout(() => setToast(null), 6000);
+      window.setTimeout(() => setToast(null), 8000);
     },
     onError: () => setToast("加入上传队列失败，请确认 R2 已在设置中配置"),
   });
@@ -103,24 +117,66 @@ export function FilesPage() {
     },
   });
 
-  async function signedUrl(id: number, inline = false): Promise<{ url: string; expires_at: string }> {
+  async function signedUrl(
+    id: number,
+    inline = false,
+    opts?: { source?: "auto" | "local" | "r2" },
+  ): Promise<{ playback: string; absolute: string; expires_at: string; source?: "local" | "r2" }> {
     const data = await api<DownloadLink>(`/files/${id}/download-link`, {
       method: "POST",
-      body: JSON.stringify({ ttl_hours: 24, inline: Boolean(inline) }),
+      body: JSON.stringify({
+        ttl_hours: 24,
+        inline: Boolean(inline),
+        source: opts?.source ?? "auto",
+      }),
     });
-    return { url: sameOriginSignedUrl(data.url), expires_at: data.expires_at };
+    const playback = playbackUrlFromLink(data, inline);
+    return {
+      playback,
+      absolute: absoluteMediaUrl(data.playback_url || data.url),
+      expires_at: data.expires_at,
+      source: data.source,
+    };
   }
 
   useEffect(() => {
     const el = previewVideoRef.current;
-    if (!el || activePreviewId == null || !previewUrl[activePreviewId]) return;
+    const src = activePreviewId != null ? previewUrl[activePreviewId] : undefined;
+    if (!el || !src) return;
     el.load();
   }, [activePreviewId, previewUrl]);
 
+  function onPreviewVideoError(id: number) {
+    const el = previewVideoRef.current;
+    if (!el || activePreviewId !== id) return;
+    const fallback = previewFallbackUrl[id];
+    if (fallback && !previewTriedFallback[id]) {
+      setPreviewTriedFallback((p) => ({ ...p, [id]: true }));
+      setPreviewUrl((p) => ({ ...p, [id]: fallback }));
+      setPreviewPlayError("直连失败，已改用经服务器的备用线路（较慢）…");
+      setToast("R2 直连失败，正在尝试备用播放线路");
+      window.setTimeout(() => setToast(null), 4000);
+      return;
+    }
+    window.setTimeout(() => {
+      const cur = previewVideoRef.current;
+      if (!cur || activePreviewId !== id) return;
+      if (cur.readyState >= 2 && Number.isFinite(cur.duration) && cur.duration > 0) {
+        setPreviewPlayError(null);
+        return;
+      }
+      if (cur.error) {
+        setPreviewPlayError(
+          "内嵌播放失败：本机出口慢时请选「R2 播放」并等待缓冲，或用「新窗口播放」/下载后用 VLC",
+        );
+      }
+    }, 3500);
+  }
+
   async function onDownload(f: FileRow) {
     try {
-      const { url } = await signedUrl(f.id, false);
-      triggerBrowserDownload(url, displayName(f));
+      const { absolute } = await signedUrl(f.id, false);
+      triggerBrowserDownload(absolute, displayName(f));
     } catch {
       setToast("获取下载链接失败");
       window.setTimeout(() => setToast(null), 4000);
@@ -129,14 +185,14 @@ export function FilesPage() {
 
   async function onCopy(id: number) {
     try {
-      const { url, expires_at } = await signedUrl(id, false);
+      const { absolute, expires_at } = await signedUrl(id, false);
       const expText = new Date(expires_at).toLocaleString("zh-CN");
-      const ok = await copyTextToClipboardAsync(url);
+      const ok = await copyTextToClipboardAsync(absolute);
       if (ok) {
         setToast(`已复制下载链接，有效期至 ${expText}`);
         window.setTimeout(() => setToast(null), 4000);
       } else {
-        setCopySheetUrl(url);
+        setCopySheetUrl(absolute);
         setToast("无法自动写入剪贴板，请在下方长按链接全选复制");
       }
     } catch {
@@ -145,24 +201,51 @@ export function FilesPage() {
     }
   }
 
-  async function onPreview(id: number) {
-    if (activePreviewId === id) {
-      setActivePreviewId(null);
-      return;
-    }
-    setActivePreviewId(id);
-    if (previewUrl[id]) return;
+  async function loadPreview(id: number, source: "local" | "r2") {
     setPreviewLoadingId(id);
+    setPreviewPlayError(null);
     try {
-      const { url } = await signedUrl(id, true);
-      setPreviewUrl((p) => ({ ...p, [id]: url }));
-    } catch {
-      setActivePreviewId(null);
-      setToast("预览失败，请检查文件是否存在");
-      window.setTimeout(() => setToast(null), 4000);
+      const data = await api<DownloadLink>(`/files/${id}/download-link`, {
+        method: "POST",
+        body: JSON.stringify({ ttl_hours: 24, inline: true, source }),
+      });
+      const playback = playbackUrlFromLink(data, true);
+      const absolute = absoluteMediaUrl(data.playback_url || data.url);
+      setPreviewUrl((p) => ({ ...p, [id]: playback }));
+      if (data.playback_fallback_url) {
+        setPreviewFallbackUrl((p) => ({ ...p, [id]: data.playback_fallback_url! }));
+      } else {
+        setPreviewFallbackUrl((p) => {
+          const next = { ...p };
+          delete next[id];
+          return next;
+        });
+      }
+      setPreviewTriedFallback((p) => ({ ...p, [id]: false }));
+      setPreviewExternalUrl(absolute);
+      setPreviewSource((p) => ({ ...p, [id]: data.source ?? source }));
+      setPreviewMode((p) => ({ ...p, [id]: source }));
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "预览失败";
+      setPreviewPlayError(msg);
+      setToast(msg);
+      window.setTimeout(() => setToast(null), 5000);
     } finally {
       setPreviewLoadingId((cur) => (cur === id ? null : cur));
     }
+  }
+
+  function onPreview(id: number) {
+    if (activePreviewId === id) {
+      setActivePreviewId(null);
+      setPreviewExternalUrl(null);
+      return;
+    }
+    const row = files.find((f) => f.id === id);
+    const initial: "local" | "r2" = row?.storage_location === "r2" ? "r2" : "local";
+    setActivePreviewId(id);
+    setPreviewMode((p) => ({ ...p, [id]: initial }));
+    void loadPreview(id, initial);
   }
 
   function toggleSelect(id: number) {
@@ -202,6 +285,7 @@ export function FilesPage() {
 
       <p className="text-xs text-muted-foreground mb-3">
         录制完成后仅入库到本地，不会自动上传。勾选文件后点「上传到 R2」，在「上传」页查看进度与是否成功。
+        内嵌预览会按网速持续拉流，单段几百 MB 的竖屏录制通常需要稳定数 Mbps，慢网会缓冲或卡顿，可先下载到本地播放，或上传 R2 后用公网 CDN 链接观看。
       </p>
 
       {scanner && (
@@ -290,23 +374,84 @@ export function FilesPage() {
                 <p className="font-medium truncate">{displayName(f)}</p>
                 <p className="text-xs text-muted-foreground">
                   {(f.size_bytes / 1024 / 1024).toFixed(2)} MB · {storageLocationLabel(f.storage_location)}
+                  {f.path.toLowerCase().endsWith(".mp4") ? " · MP4" : ""}
                   {f.sealed ? " · 已封口" : ""}
                 </p>
                 {f.sealed && activePreviewId === f.id && (
                   <>
-                    {previewLoadingId === f.id && !previewUrl[f.id] && (
-                      <p className="mt-2 text-sm text-muted-foreground">正在加载预览…</p>
+                    {previewLoadingId === f.id && (
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        {previewUrl[f.id]
+                          ? "正在缓冲视频（大文件约 600MB 时请等待 10–30 秒再点播放）…"
+                          : "正在获取播放地址…"}
+                      </p>
                     )}
                     {previewUrl[f.id] && (
-                      <video
-                        ref={activePreviewId === f.id ? previewVideoRef : undefined}
-                        key={previewUrl[f.id]}
-                        className="mt-2 w-full max-w-md rounded border border-border"
-                        controls
-                        playsInline
-                        preload="auto"
-                        src={previewUrl[f.id]}
-                      />
+                      <div className="mt-2 space-y-2 max-w-md">
+                        {(f.storage_location === "both" || f.storage_location === "r2") && (
+                          <div className="flex flex-wrap gap-2 items-center">
+                            {f.storage_location === "both" && (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant={previewMode[f.id] === "local" ? "default" : "outline"}
+                                  className="min-h-9"
+                                  disabled={previewLoadingId === f.id}
+                                  onClick={() => void loadPreview(f.id, "local")}
+                                >
+                                  本机播放
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant={previewMode[f.id] === "r2" ? "default" : "outline"}
+                                  className="min-h-9"
+                                  disabled={previewLoadingId === f.id}
+                                  onClick={() => void loadPreview(f.id, "r2")}
+                                >
+                                  R2 播放
+                                </Button>
+                              </>
+                            )}
+                            {f.storage_location === "r2" && (
+                              <span className="text-xs text-muted-foreground">仅云端 · Cloudflare R2</span>
+                            )}
+                            {previewSource[f.id] === "r2" && f.storage_location === "both" && (
+                              <span className="text-xs text-muted-foreground">
+                                当前：R2（优先直连 Cloudflare，不经 VPS 出口）
+                              </span>
+                            )}
+                            {previewSource[f.id] === "local" && f.storage_location === "both" && (
+                              <span className="text-xs text-muted-foreground">当前：本机线路</span>
+                            )}
+                          </div>
+                        )}
+                        <video
+                          ref={activePreviewId === f.id ? previewVideoRef : undefined}
+                          key={previewUrl[f.id]}
+                          className="w-full rounded border border-border bg-black"
+                          controls
+                          playsInline
+                          preload="metadata"
+                          src={previewUrl[f.id]}
+                          onLoadedMetadata={() => {
+                            if (activePreviewId === f.id) setPreviewPlayError(null);
+                          }}
+                          onError={() => onPreviewVideoError(f.id)}
+                        />
+                        {activePreviewId === f.id && previewPlayError && (
+                          <p className="text-xs text-amber-700 dark:text-amber-400">{previewPlayError}</p>
+                        )}
+                        {activePreviewId === f.id && previewExternalUrl && (
+                          <a
+                            className="text-sm text-primary underline"
+                            href={previewExternalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            新窗口播放
+                          </a>
+                        )}
+                      </div>
                     )}
                   </>
                 )}

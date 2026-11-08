@@ -32,10 +32,13 @@ def count_media_files_on_disk() -> int:
 
 async def run_full_scan(db: AsyncSession) -> int:
     from app.services.scanner import ingest_sealed_files
+    from app.services.transcode import convert_sealed_ts_files, optimize_sealed_mp4_files
 
     settings = get_settings()
     state.recordings_dir = settings.recordings_dir
     try:
+        await convert_sealed_ts_files(settings.recordings_dir)
+        await optimize_sealed_mp4_files(settings.recordings_dir)
         n = await ingest_sealed_files(db)
         state.last_run = datetime.now(timezone.utc)
         state.last_error = None

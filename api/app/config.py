@@ -25,6 +25,8 @@ class Settings(BaseSettings):
 
     seal_idle_seconds: int = 60
     scan_interval_seconds: int = 10
+    worker_ts_to_mp4: bool = True
+    worker_mp4_faststart: bool = True
 
     upload_concurrency: int = 2
     upload_rate_limit_mbps: float = 10.0

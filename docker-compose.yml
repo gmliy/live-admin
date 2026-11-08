@@ -68,6 +68,8 @@ services:
   web:
     build:
       context: ./web
+    depends_on:
+      - api
     expose:
       - "80"
     ports:

@@ -179,5 +179,13 @@ async def test_download_link_post(client, auth_headers, sealed_file_in_recording
     assert resp.status_code == 200
     data = resp.json()
     assert data["url"].startswith("https://s.gitxx.xyz/api/files/")
+    assert data["playback_url"].startswith("/api/files/")
+    resp_inline = await client.post(
+        f"/files/{fid}/download-link",
+        headers={**auth_headers, "X-Forwarded-Host": "s.gitxx.xyz", "X-Forwarded-Proto": "https"},
+        json={"ttl_hours": 1, "inline": True},
+    )
+    assert resp_inline.status_code == 200
+    assert "inline=true" in resp_inline.json()["playback_url"]
     assert "exp=" in data["url"] and "sig=" in data["url"]
     assert data["expires_at"]

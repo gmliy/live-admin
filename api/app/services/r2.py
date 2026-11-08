@@ -66,7 +66,3 @@ def get_s3_client():
         region=s.r2_region or "auto",
     )
     return client_for_config(cfg)
-
-
-def object_key_for_file(file_id: int, filename: str) -> str:
-    return f"recordings/{file_id}/{filename}"

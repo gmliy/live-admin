@@ -31,7 +31,8 @@ async def test_streamer_crud_and_adapter_config(tmp_recorder_paths, client, auth
 
     delete = await client.delete(f"/streamers/{sid}", headers=auth_headers)
     assert delete.status_code == 204
-    # 删除后适配器从活跃列表移除；若曾写入 ini 则可能仍留注释行
+    text_after = config.read_text(encoding="utf-8")
+    assert "测试主播" not in text_after
     gone = await client.get(f"/streamers/{sid}", headers=auth_headers)
     assert gone.status_code == 404
 
@@ -76,3 +77,17 @@ async def test_adapter_kuaishou_line_format(tmp_recorder_paths):
     await adapter.add(s)
     line = config.read_text(encoding="utf-8").strip()
     assert line == "原画,https://live.kuaishou.com/u/demo_user,主播: 快手测试"
+
+
+@pytest.mark.asyncio
+async def test_delete_purges_config_line_with_fullwidth_colon(tmp_recorder_paths):
+    from app.adapters.external import ExternalProcessAdapter
+
+    config, _ = tmp_recorder_paths
+    config.write_text(
+        "原画,https://v.douyin.com/abc/,主播：全角名\n",
+        encoding="utf-8",
+    )
+    adapter = ExternalProcessAdapter(config_path=str(config))
+    await adapter.remove(1, "全角名", purge=True)
+    assert config.read_text(encoding="utf-8").strip() == ""

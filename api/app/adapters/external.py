@@ -62,6 +62,16 @@ def _name_from_line(line: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+def _line_matches_streamer(line: str, name: str) -> bool:
+    if not line.strip():
+        return False
+    body = line.strip().lstrip("#")
+    parsed = _name_from_line(body)
+    if parsed == name:
+        return True
+    return f"主播: {name}" in body or f"主播：{name}" in body
+
+
 def platform_from_url(url: str) -> Platform:
     host = (urlparse(url).netloc or "").lower()
     if "kuaishou" in host:
@@ -183,18 +193,23 @@ class ExternalProcessAdapter(RecorderAdapter):
             return line
         return "#" + stripped
 
-    async def remove(self, streamer_id: int, name: str | None = None) -> None:
+    async def remove(self, streamer_id: int, name: str | None = None, *, purge: bool = False) -> None:
+        """Remove from monitoring: comment-out line, or purge to delete line from URL_config.ini."""
         name = name or self._id_by_name.pop(streamer_id, None)
         if not name:
             return
         self._id_by_name.pop(streamer_id, None)
-        marker = f",主播: {name}"
         new_lines: list[str] = []
         for line in self._read_config():
-            if line.strip() and marker in line and not line.strip().startswith("#"):
-                new_lines.append(self._comment_out_line(line))
-            else:
+            if not _line_matches_streamer(line, name):
                 new_lines.append(line)
+                continue
+            if purge:
+                continue
+            if line.strip().startswith("#"):
+                new_lines.append(line)
+            else:
+                new_lines.append(self._comment_out_line(line))
         self._write_config([ln for ln in new_lines if ln.strip()])
 
     async def start(self, streamer: Streamer) -> None:

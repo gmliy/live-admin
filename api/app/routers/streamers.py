@@ -178,7 +178,7 @@ async def delete_streamer(
     streamer = await db.get(Streamer, streamer_id)
     if not streamer:
         raise HTTPException(status_code=404, detail="Not found")
-    await adapter.remove(streamer_id, streamer.name)
+    await adapter.remove(streamer_id, streamer.name, purge=True)
     await db.delete(streamer)
     await db.commit()
 

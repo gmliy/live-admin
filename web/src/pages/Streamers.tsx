@@ -32,7 +32,6 @@ function StreamerActions({
   onStart,
   onStop,
   onEdit,
-  onRemoveUrl,
   onDelete,
 }: {
   s: Streamer;
@@ -40,7 +39,6 @@ function StreamerActions({
   onStart: (s: Streamer) => void;
   onStop: (s: Streamer) => void;
   onEdit: (s: Streamer) => void;
-  onRemoveUrl: (s: Streamer) => void;
   onDelete: (s: Streamer) => void;
 }) {
   const stopping = ui?.label === "停止中…";
@@ -63,9 +61,6 @@ function StreamerActions({
       )}
       <Button type="button" variant="ghost" className="min-h-11" onClick={() => onEdit(s)}>
         编辑
-      </Button>
-      <Button type="button" variant="ghost" className="min-h-11" onClick={() => onRemoveUrl(s)}>
-        删除链接
       </Button>
       <Button type="button" variant="ghost" className="min-h-11 text-red-600" onClick={() => onDelete(s)}>
         删除
@@ -170,16 +165,21 @@ export function StreamersPage() {
     setEditOpen(true);
   }
 
-  async function onRemoveUrl(s: Streamer) {
-    if (!confirm(`从录制配置中移除「${s.name}」的直播间链接？（可稍后在编辑中修改 URL 再开启）`)) return;
-    await api(`/streamers/${s.id}/remove-url`, { method: "POST" });
-    qc.invalidateQueries({ queryKey: ["streamers"] });
-  }
-
   async function onDeleteStreamer(s: Streamer) {
-    if (!confirm(`删除主播「${s.name}」？`)) return;
-    await api(`/streamers/${s.id}`, { method: "DELETE" });
-    qc.invalidateQueries({ queryKey: ["streamers"] });
+    if (
+      !confirm(
+        `删除主播「${s.name}」？\n将从后台列表移除，并同步从服务器 URL_config.ini 去掉该监测链接（录制进程会在下次读配置时生效）。`
+      )
+    )
+      return;
+    try {
+      await api(`/streamers/${s.id}`, { method: "DELETE" });
+      qc.invalidateQueries({ queryKey: ["streamers"] });
+      setFormError(null);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "删除失败";
+      setFormError(msg);
+    }
   }
 
   function onAdd(e: FormEvent) {
@@ -292,7 +292,6 @@ export function StreamersPage() {
                       onStart={onStart}
                       onStop={onStop}
                       onEdit={openEdit}
-                      onRemoveUrl={onRemoveUrl}
                       onDelete={onDeleteStreamer}
                     />
                   </td>
@@ -325,7 +324,6 @@ export function StreamersPage() {
                   onStart={onStart}
                   onStop={onStop}
                   onEdit={openEdit}
-                  onRemoveUrl={onRemoveUrl}
                   onDelete={onDeleteStreamer}
                 />
               </div>

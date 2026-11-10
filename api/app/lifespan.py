@@ -76,4 +76,7 @@ async def lifespan(app):
 
             logging.getLogger("live_admin.recorder_sync").exception("startup cookie sync failed")
     yield
+    from app.services.cookie_browser import browser as cookie_browser
+
+    await cookie_browser.stop()
     await engine.dispose()

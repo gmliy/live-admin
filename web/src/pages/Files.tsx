@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { absoluteMediaUrl, copyTextToClipboardAsync, playbackUrlFromLink, triggerBrowserDownload } from "../lib/download";
 import { Button } from "../components/ui/button";
-import { storageLocationLabel } from "../lib/storageLocation";
+import { PageHeader } from "../components/ui/page";
+import { formatBytes, storageLocationLabel } from "../lib/storageLocation";
 
 type FileRow = {
   id: number;
@@ -13,6 +14,7 @@ type FileRow = {
   storage_location: string;
   sealed: boolean;
   is_mp4?: boolean;
+  created_at?: string;
 };
 
 type DownloadLink = {
@@ -266,23 +268,21 @@ export function FilesPage() {
   const displayName = (f: FileRow) => f.display_name || f.path.split("/").pop() || f.path;
 
   return (
-    <div className="max-w-full overflow-x-hidden">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
-        <h1 className="text-xl md:text-2xl font-semibold">文件库</h1>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            className="min-h-11"
-            disabled={uploadR2.isPending || selected.size === 0}
-            onClick={() => uploadR2.mutate([...selected])}
-          >
-            {uploadR2.isPending ? "提交中…" : `上传到 R2 (${selected.size})`}
-          </Button>
-          <Button type="button" className="min-h-11" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
-            {rescan.isPending ? "扫描中…" : "立即扫描"}
-          </Button>
-        </div>
-      </div>
+    <div className="page-shell overflow-x-hidden">
+      <PageHeader
+        title="文件库"
+        description="录制完成后只入库到本地。勾选已封口文件再上传到 R2。大文件预览会持续拉流，网速不够时请先下载。"
+        actions={
+          <>
+            <Button type="button" className="min-h-11" disabled={uploadR2.isPending || selected.size === 0} onClick={() => uploadR2.mutate([...selected])}>
+              {uploadR2.isPending ? "提交中…" : `上传到 R2 (${selected.size})`}
+            </Button>
+            <Button type="button" variant="outline" className="min-h-11" disabled={rescan.isPending} onClick={() => rescan.mutate()}>
+              {rescan.isPending ? "扫描中…" : "立即扫描"}
+            </Button>
+          </>
+        }
+      />
 
       <p className="text-xs text-muted-foreground mb-3">
         录制完成后仅入库到本地，不会自动上传。勾选文件后点「上传到 R2」，在「上传」页查看进度与是否成功。
@@ -337,7 +337,7 @@ export function FilesPage() {
       {isLoading && <p className="text-muted-foreground">加载中…</p>}
 
       {!isLoading && files.length === 0 && (
-        <div className="border border-dashed border-border rounded-lg p-6 text-sm text-muted-foreground space-y-2">
+        <div className="surface-card p-6 text-sm text-muted-foreground space-y-2">
           <p className="font-medium text-foreground">暂无录制文件入库</p>
           <p>若宿主机已有 mp4：点击「立即扫描」或检查后台上传服务是否在运行。</p>
           <p>排查说明见仓库 docs/FILES_DEBUG.md。</p>
@@ -360,7 +360,7 @@ export function FilesPage() {
         {files.map((f) => (
           <li
             key={f.id}
-            className="border border-border rounded-lg p-3 flex flex-col gap-3 md:flex-row md:items-start md:justify-between"
+            className="surface-card p-3 flex flex-col gap-3 md:flex-row md:items-start md:justify-between"
           >
             <div className="flex gap-3 min-w-0 flex-1">
               {f.sealed && (
@@ -375,7 +375,8 @@ export function FilesPage() {
               <div className="min-w-0 flex-1">
                 <p className="font-medium truncate">{displayName(f)}</p>
                 <p className="text-xs text-muted-foreground">
-                  {(f.size_bytes / 1024 / 1024).toFixed(2)} MB · {storageLocationLabel(f.storage_location)}
+                  {formatBytes(f.size_bytes)} · {storageLocationLabel(f.storage_location)}
+                  {f.created_at ? ` · ${new Date(f.created_at).toLocaleString("zh-CN")}` : ""}
                   {f.path.toLowerCase().endsWith(".mp4") ? " · MP4" : ""}
                   {f.sealed ? " · 已封口" : ""}
                 </p>

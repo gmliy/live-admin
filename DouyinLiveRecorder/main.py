@@ -611,15 +611,20 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                     elif "live.kuaishou.com" in record_url:
                         platform = '快手直播'
                         with semaphore:
-                            json_data = asyncio.run(spider.get_kuaishou_stream_data3(
+                            ks_cookie = read_config_value(config, 'Cookie', '快手cookie', '') or ks_cookie
+                            json_data = asyncio.run(spider.get_kuaishou_stream_via_share(
                                 url=record_url,
                                 proxy_addr=proxy_address,
                                 cookies=ks_cookie))
-                            if not json_data or not json_data.get("flv_url_list"):
-                                json_data = asyncio.run(spider.get_kuaishou_stream_data2(
+                            if json_data and json_data.get("rate_limited"):
+                                logger.warning("快手取地址被限流，稍后再试：{}", json_data.get("anchor_name"))
+                            elif not json_data or not (json_data.get("flv_url_list") or json_data.get("m3u8_url_list")):
+                                alt = asyncio.run(spider.get_kuaishou_stream_data3(
                                     url=record_url,
                                     proxy_addr=proxy_address,
                                     cookies=ks_cookie))
+                                if alt and alt.get("flv_url_list"):
+                                    json_data = alt
                             if not json_data:
                                 eid = record_url.rstrip('/').split('/u/')[-1].split('?')[0]
                                 json_data = {"type": 2, "anchor_name": eid, "is_live": False}

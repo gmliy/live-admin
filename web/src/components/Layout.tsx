@@ -1,148 +1,171 @@
-import { useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { Menu, Moon, Sun } from "lucide-react";
-import { Button } from "./ui/button";
+import { useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  CloudUpload,
+  Clapperboard,
+  FolderOpen,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeft,
+  Radio,
+  Settings,
+  Sun,
+} from "lucide-react";
+import { Button, IconButton } from "./ui/button";
 import { Sheet } from "./ui/sheet";
 import { useSSE } from "../hooks/useSSE";
-import { setToken } from "../lib/api";
+import { api, setToken } from "../lib/api";
 
-const allLinks = [
-  ["/", "仪表盘"],
-  ["/streamers", "主播"],
-  ["/tasks", "任务"],
-  ["/files", "文件库"],
-  ["/uploads", "上传到 R2"],
-  ["/settings", "设置"],
+const NAV = [
+  { to: "/", label: "总览", icon: LayoutDashboard, end: true },
+  { to: "/streamers", label: "直播监控", icon: Radio, end: false },
+  { to: "/tasks", label: "录制任务", icon: Clapperboard, end: false },
+  { to: "/files", label: "文件库", icon: FolderOpen, end: false },
+  { to: "/uploads", label: "上传", icon: CloudUpload, end: false },
+  { to: "/settings", label: "设置", icon: Settings, end: false },
 ] as const;
 
-const bottomLinks = [
-  ["/", "首页"],
-  ["/streamers", "主播"],
-  ["/files", "文件库"],
-  ["/uploads", "上传"],
-] as const;
+function logout() {
+  setToken(null);
+  window.location.href = "/login";
+}
 
 export function Layout({ theme, onToggle }: { theme: "light" | "dark"; onToggle: () => void }) {
   useSSE();
-  const [drawer, setDrawer] = useState(false);
-  const [more, setMore] = useState(false);
+  const loc = useLocation();
   const nav = useNavigate();
+  const [drawer, setDrawer] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("nav-collapsed") === "1");
+  const { data: me } = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api<{ id: number; username: string }>("/auth/me"),
+  });
+  const current = NAV.find((item) => (item.end ? loc.pathname === item.to : loc.pathname.startsWith(item.to)));
 
-  const navClass = ({ isActive }: { isActive: boolean }) =>
-    `rounded-lg px-3 py-2.5 text-sm min-h-10 flex items-center transition-colors ${
-      isActive
-        ? "bg-card text-foreground font-medium shadow-sm border border-border"
-        : "text-muted-foreground hover:text-foreground hover:bg-card/60"
-    }`;
+  useEffect(() => {
+    localStorage.setItem("nav-collapsed", collapsed ? "1" : "0");
+  }, [collapsed]);
+
+  useEffect(() => {
+    setDrawer(false);
+    setAccountOpen(false);
+  }, [loc.pathname]);
+
+  const itemClass = (active: boolean, compact: boolean) =>
+    `flex items-center gap-3 rounded-lg text-sm min-h-10 transition-colors ${
+      compact ? "justify-center px-0" : "px-3"
+    } ${active ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`;
+
+  function NavItems({ compact, onPick }: { compact: boolean; onPick?: () => void }) {
+    return (
+      <>
+        {NAV.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              title={item.label}
+              onClick={onPick}
+              className={({ isActive }) => itemClass(isActive, compact)}
+            >
+              <Icon size={18} strokeWidth={1.75} />
+              {!compact && <span>{item.label}</span>}
+            </NavLink>
+          );
+        })}
+      </>
+    );
+  }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row max-w-[100vw] overflow-x-hidden bg-background">
-      <header className="md:hidden flex items-center justify-between border-b border-border/80 bg-card px-4 py-3 sticky top-0 z-40 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <Link to="/" className="font-semibold tracking-tight">
-          Live Admin
-        </Link>
-        <div className="flex gap-1">
-          <Button type="button" variant="ghost" className="min-h-10 min-w-10" onClick={onToggle} aria-label="切换主题">
-            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-          </Button>
-          <Button type="button" variant="ghost" className="min-h-10 min-w-10" onClick={() => setDrawer(true)} aria-label="菜单">
-            <Menu size={20} />
-          </Button>
+    <div className="min-h-screen flex max-w-[100vw] overflow-x-hidden bg-background">
+      <aside
+        className={`hidden lg:flex shrink-0 flex-col border-r border-border bg-card ${collapsed ? "w-[68px]" : "w-60"}`}
+      >
+        <div className={`h-14 flex items-center border-b border-border ${collapsed ? "justify-center px-2" : "px-4"}`}>
+          <Link to="/" className="font-semibold tracking-tight text-foreground truncate">
+            {collapsed ? "LA" : "Live Admin"}
+          </Link>
         </div>
-      </header>
-
-      <aside className="hidden md:flex w-56 border-r border-border/80 bg-card/50 backdrop-blur-sm p-4 flex-col gap-1 shrink-0">
-        <Link to="/" className="font-semibold text-lg tracking-tight mb-6 px-2">
-          Live Admin
-        </Link>
-        {allLinks.map(([to, label]) => (
-          <NavLink key={to} to={to} end={to === "/"} className={navClass}>
-            {label}
-          </NavLink>
-        ))}
-        <div className="mt-auto pt-4 flex gap-1 border-t border-border/60">
-          <Button type="button" variant="ghost" className="flex-1" onClick={onToggle} aria-label="切换主题">
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-          </Button>
-          <Button
+        <nav className="flex-1 p-2 space-y-1">
+          <NavItems compact={collapsed} />
+        </nav>
+        <div className="p-2 border-t border-border">
+          <button
             type="button"
-            variant="ghost"
-            className="flex-1"
-            onClick={() => {
-              setToken(null);
-              window.location.href = "/login";
-            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg min-h-10 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+            onClick={() => setCollapsed((v) => !v)}
           >
-            退出
-          </Button>
+            <PanelLeft size={18} strokeWidth={1.75} />
+            {!collapsed && <span>收起</span>}
+          </button>
         </div>
       </aside>
 
-      <main className="flex-1 p-4 md:p-8 overflow-x-hidden pb-safe md:pb-8 max-w-full">
-        <Outlet />
-      </main>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 h-14 border-b border-border bg-card flex items-center gap-2 px-3 md:px-5 pt-[env(safe-area-inset-top)]">
+          <IconButton type="button" className="lg:hidden" onClick={() => setDrawer(true)} aria-label="打开菜单">
+            <Menu size={18} />
+          </IconButton>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium truncate">{current?.label ?? "Live Admin"}</p>
+          </div>
+          <IconButton type="button" onClick={onToggle} aria-label="切换主题">
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </IconButton>
+          <div className="relative">
+            <Button type="button" variant="outline" className="min-h-10 max-w-[10rem]" onClick={() => setAccountOpen((v) => !v)}>
+              <span className="truncate">{me?.username ?? "账号"}</span>
+            </Button>
+            {accountOpen && (
+              <div className="absolute right-0 mt-1 w-44 surface-card p-1 z-40" role="menu">
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 min-h-10 text-sm hover:bg-muted"
+                  onClick={() => nav("/settings")}
+                >
+                  <Settings size={16} />
+                  设置
+                </button>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 min-h-10 text-sm text-red-600 hover:bg-muted"
+                  onClick={logout}
+                >
+                  <LogOut size={16} />
+                  退出登录
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
 
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-border/80 bg-card/95 backdrop-blur-md flex justify-around pb-[env(safe-area-inset-bottom)]">
-        {bottomLinks.map(([to, label]) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === "/"}
-            className={({ isActive }) =>
-              `flex-1 text-center py-3 text-xs min-h-11 ${isActive ? "text-foreground font-medium" : "text-muted-foreground"}`
-            }
-          >
-            {label}
-          </NavLink>
-        ))}
-        <button
-          type="button"
-          className="flex-1 text-center py-3 text-xs min-h-11 text-muted-foreground"
-          onClick={() => setMore(true)}
-        >
-          更多
-        </button>
-      </nav>
+        <main className="flex-1 min-w-0">
+          <div className="mx-auto w-full max-w-6xl px-4 py-5 md:px-8 md:py-6">
+            <Outlet />
+          </div>
+        </main>
+      </div>
 
       <Sheet open={drawer} onClose={() => setDrawer(false)} side="left">
-        <p className="font-semibold mb-4 tracking-tight">菜单</p>
-        <div className="flex flex-col gap-1">
-          {allLinks.map(([to, label]) => (
-            <button
-              key={to}
-              type="button"
-              className="text-left px-3 py-3 rounded-lg hover:bg-muted min-h-11 text-sm"
-              onClick={() => {
-                setDrawer(false);
-                nav(to);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="text-left px-3 py-3 rounded-lg hover:bg-muted min-h-11 text-sm text-red-600"
-            onClick={() => {
-              setToken(null);
-              window.location.href = "/login";
-            }}
-          >
-            退出登录
-          </button>
-        </div>
-      </Sheet>
-
-      <Sheet open={more} onClose={() => setMore(false)} side="bottom">
-        <p className="font-semibold mb-3">更多</p>
-        <div className="flex flex-col gap-2">
-          <Button type="button" variant="ghost" className="min-h-11 justify-start" onClick={() => { setMore(false); nav("/tasks"); }}>
-            任务
-          </Button>
-          <Button type="button" variant="ghost" className="min-h-11 justify-start" onClick={() => { setMore(false); nav("/settings"); }}>
-            设置
-          </Button>
-        </div>
+        <p className="px-3 py-2 font-semibold tracking-tight">Live Admin</p>
+        <nav className="space-y-1">
+          <NavItems compact={false} onPick={() => setDrawer(false)} />
+        </nav>
+        <button
+          type="button"
+          className="mt-4 flex w-full items-center gap-2 rounded-lg px-3 min-h-11 text-sm text-red-600 hover:bg-muted"
+          onClick={logout}
+        >
+          <LogOut size={16} />
+          退出登录
+        </button>
       </Sheet>
     </div>
   );

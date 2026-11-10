@@ -10,6 +10,7 @@ Function: Get live stream data.
 """
 
 import hashlib
+from pathlib import Path
 import random
 import subprocess
 import time
@@ -316,6 +317,232 @@ def _kuaishou_principal_id(url: str) -> str:
     return url.rstrip("/").split("/u/")[-1].split("?")[0].strip()
 
 
+def kuaishou_room_from_state(state: dict | None, eid: str) -> dict:
+    """Use only the active live room. Recommended rooms in the same page are ignored."""
+    room = (state or {}).get("liveroom") or {}
+    playlist = room.get("playList") or []
+    result = {"type": 2, "anchor_name": eid, "is_live": False}
+    if not isinstance(playlist, list) or not playlist:
+        return result
+    try:
+        index = int(room.get("activeIndex") or 0)
+    except (TypeError, ValueError):
+        index = 0
+    if index < 0 or index >= len(playlist) or not isinstance(playlist[index], dict):
+        index = 0
+    item = playlist[index] if isinstance(playlist[index], dict) else {}
+    author = item.get("author") if isinstance(item.get("author"), dict) else {}
+    result["anchor_name"] = author.get("name") or author.get("userName") or eid
+    error = item.get("errorType") if isinstance(item.get("errorType"), dict) else {}
+    live = item.get("liveStream") if isinstance(item.get("liveStream"), dict) else {}
+    play = live.get("playUrls") if isinstance(live.get("playUrls"), dict) else {}
+    h264 = play.get("h264") if isinstance(play.get("h264"), dict) else {}
+    adaptation = h264.get("adaptationSet") if isinstance(h264.get("adaptationSet"), dict) else {}
+    reps = []
+    for rep in adaptation.get("representation") or []:
+        if isinstance(rep, dict) and rep.get("url"):
+            reps.append({"url": rep["url"], "bitrate": rep.get("bitrate") or 0})
+    if item.get("isLiving") and reps:
+        result["is_live"] = True
+        result["flv_url_list"] = reps
+        return result
+    title = str(error.get("title") or "").strip()
+    if title:
+        result["captcha"] = title
+    return result
+
+
+def _kuaishou_share_retry_path() -> Path:
+    return Path(__file__).resolve().parents[1] / "config" / "kuaishou-share-retry"
+
+
+def _kuaishou_share_retry_at() -> float:
+    try:
+        return float(_kuaishou_share_retry_path().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def _kuaishou_share_set_retry(when: float) -> None:
+    path = _kuaishou_share_retry_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(int(when)), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _kuaishou_result_from_byuser(json_data: dict | None, eid: str) -> dict:
+    """Parse one byUser payload. Ignore anything that is not this room's liveStream."""
+    result = {"type": 2, "anchor_name": eid, "is_live": False}
+    if not isinstance(json_data, dict):
+        return result
+    live = json_data.get("liveStream")
+    if json_data.get("result", 1) != 1 or not isinstance(live, dict):
+        err = str(json_data.get("error_msg") or "")
+        if err:
+            result["error"] = err[:120]
+        if "太快" in err or "休息" in err or "frequent" in err.lower():
+            result["rate_limited"] = True
+        return result
+    user = live.get("user") if isinstance(live.get("user"), dict) else {}
+    result["anchor_name"] = user.get("user_name") or user.get("userName") or eid
+    if not live.get("living"):
+        return result
+    flv: list[dict] = []
+    multi = live.get("multiResolutionPlayUrls")
+    if isinstance(multi, list) and multi and isinstance(multi[0], dict):
+        for item in multi[0].get("urls") or []:
+            if isinstance(item, dict) and item.get("url"):
+                flv.append({"url": item["url"], "bitrate": item.get("bitrate") or 0})
+    play = live.get("playUrls")
+    if not flv and isinstance(play, list):
+        for item in play:
+            if isinstance(item, dict) and item.get("url"):
+                flv.append({"url": item["url"], "bitrate": item.get("bitrate") or 0})
+    if not flv and isinstance(play, dict):
+        h264 = play.get("h264") if isinstance(play.get("h264"), dict) else {}
+        adaptation = h264.get("adaptationSet") if isinstance(h264.get("adaptationSet"), dict) else {}
+        for item in adaptation.get("representation") or []:
+            if isinstance(item, dict) and item.get("url"):
+                flv.append({"url": item["url"], "bitrate": item.get("bitrate") or 0})
+    m3u8: list[dict] = []
+    hls_multi = live.get("multiResolutionHlsPlayUrls")
+    if isinstance(hls_multi, list) and hls_multi and isinstance(hls_multi[0], dict):
+        for item in hls_multi[0].get("urls") or []:
+            if isinstance(item, dict) and item.get("url"):
+                m3u8.append({"url": item["url"], "bitrate": item.get("bitrate") or 0})
+    hls = live.get("hlsPlayUrl")
+    if isinstance(hls, str) and hls.startswith("http") and not m3u8:
+        m3u8.append({"url": hls, "bitrate": 0})
+    if flv or m3u8:
+        result["is_live"] = True
+        if flv:
+            result["flv_url_list"] = flv
+        if m3u8:
+            result["m3u8_url_list"] = m3u8
+    return result
+
+
+def _kuaishou_share_did() -> str:
+    path = Path(__file__).resolve().parents[1] / "config" / "kuaishou-share-did"
+    try:
+        existing = path.read_text(encoding="utf-8").strip()
+        if existing.startswith("web_") and len(existing) > 8:
+            return existing
+    except OSError:
+        pass
+    did = "web_" + uuid.uuid4().hex
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(did, encoding="utf-8")
+    except OSError:
+        pass
+    return did
+
+
+@trace_error_decorator
+async def get_kuaishou_stream_via_share(url: str, proxy_addr: OptionalStr = None, cookies: OptionalStr = None) -> dict:
+    """Ask the public share API for this room. Does not open the slider page."""
+    eid = _kuaishou_principal_id(url)
+    if time.time() < _kuaishou_share_retry_at():
+        return {"type": 2, "anchor_name": eid, "is_live": False, "rate_limited": True}
+    did = _kuaishou_share_did()
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) "
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
+        ),
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Content-Type": "application/json",
+        "Origin": "https://livev.m.chenzhongtech.com",
+        "Referer": f"https://livev.m.chenzhongtech.com/fw/live/{eid}",
+        "Cookie": f"did={did}",
+    }
+    body = {"source": 6, "eid": eid, "shareMethod": "card", "clientType": "WEB_OUTSIDE_SHARE_H5"}
+    api = "https://livev.m.chenzhongtech.com/rest/k/live/byUser?kpn=KUAISHOU&captchaToken="
+    try:
+        raw = await async_req(url=api, proxy_addr=proxy_addr, headers=headers, json_data=body, timeout=20)
+        parsed = _kuaishou_result_from_byuser(json.loads(raw), eid)
+    except Exception as exc:
+        print(f"快手分享接口失败: {type(exc).__name__}")
+        return {"type": 2, "anchor_name": eid, "is_live": False}
+    if parsed.get("rate_limited"):
+        _kuaishou_share_set_retry(time.time() + 600)
+        print("快手取地址被限流，10分钟后再试")
+        return parsed
+    if parsed.get("is_live"):
+        return parsed
+    err = parsed.get("error") or "未开播或没有播放地址"
+    print(f"快手分享接口未返回直播: {err}")
+    return parsed
+
+
+def _kuaishou_playwright_cookies(header: str) -> list[dict]:
+    items = []
+    for part in (header or "").split(";"):
+        piece = part.strip()
+        if "=" not in piece:
+            continue
+        name, value = piece.split("=", 1)
+        name = name.strip()
+        if name:
+            items.append({"name": name, "value": value.strip(), "domain": ".kuaishou.com", "path": "/"})
+    return items
+
+
+async def get_kuaishou_stream_via_browser(url: str, cookies: OptionalStr = None) -> dict | None:
+    """Chromium sees the real room payload; plain HTTP clients get a captcha shell."""
+    eid = _kuaishou_principal_id(url)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        print("快手页面需要浏览器打开，当前录制环境未安装 Playwright")
+        return None
+    playwright = browser = None
+    try:
+        playwright = await async_playwright().start()
+        profile = Path(__file__).resolve().parents[1] / "config" / "kuaishou-profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        context = await playwright.chromium.launch_persistent_context(
+            str(profile),
+            headless=True,
+            locale="zh-CN",
+            viewport={"width": 1280, "height": 800},
+            args=("--no-sandbox", "--disable-dev-shm-usage"),
+        )
+        browser = context
+        seeded = _kuaishou_playwright_cookies(cookies or "")
+        if seeded:
+            await context.add_cookies(seeded)
+        page = context.pages[0] if context.pages else await context.new_page()
+        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(1500)
+        state = await page.evaluate("() => window.__INITIAL_STATE__ || {}")
+        parsed = kuaishou_room_from_state(state if isinstance(state, dict) else {}, eid)
+        if parsed.get("captcha"):
+            print(f"快手直播间需要验证：{parsed['captcha']}。请在后台设置打开该直播间并拖动滑块。")
+        return parsed
+    except Exception as exc:
+        text = str(exc)
+        if "Singleton" in text or "profile" in text.lower():
+            return {"type": 2, "anchor_name": eid, "is_live": False, "captcha": "设置页正在使用浏览器，请完成滑块后关闭"}
+        print(f"快手浏览器解析失败: {type(exc).__name__}")
+        return None
+    finally:
+        try:
+            if browser is not None:
+                await browser.close()
+        except Exception:
+            pass
+        try:
+            if playwright is not None:
+                await playwright.stop()
+        except Exception:
+            pass
+
+
 @trace_error_decorator
 async def get_kuaishou_stream_data3(url: str, proxy_addr: OptionalStr = None, cookies: OptionalStr = None) -> dict | None:
     """PC live_api (works when Cookie is set in config.ini / 后台设置)."""
@@ -360,11 +587,9 @@ async def get_kuaishou_stream_data3(url: str, proxy_addr: OptionalStr = None, co
             pass
         if result["is_live"] and (reps or result.get("flv_url_list")):
             return result
-        if name and living:
-            return result
     except Exception as e:
-        print(f"live_api livedetail error: {e}")
-    return None
+        print(f"live_api livedetail error: {type(e).__name__}")
+    return result
 
 
 @trace_error_decorator
@@ -474,11 +699,9 @@ async def get_kuaishou_stream_data2(url: str, proxy_addr: OptionalStr = None, co
         if result.get("anchor_name"):
             return result
     except Exception as e:
-        print(f"{e}, Failed URL: {url}, preparing to switch to a backup plan for re-parsing.")
-    web = await get_kuaishou_stream_data3(url, proxy_addr=proxy_addr, cookies=cookies)
-    if web:
-        return web
-    return await get_kuaishou_stream_data(url, cookies=cookies, proxy_addr=proxy_addr)
+        print(f"byUser failed: {type(e).__name__}")
+        return {"type": 2, "anchor_name": eid, "is_live": False}
+    return {"type": 2, "anchor_name": eid, "is_live": False}
 
 
 @trace_error_decorator

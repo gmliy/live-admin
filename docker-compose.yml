@@ -33,6 +33,7 @@ services:
       - "8000"
     ports:
       - "127.0.0.1:8000:8000"
+    shm_size: "1gb"
 
   worker:
     build:

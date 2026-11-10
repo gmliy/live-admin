@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 import { api } from "../lib/api";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { EmptyState, PageHeader, Panel } from "../components/ui/page";
 import { Sheet } from "../components/ui/sheet";
+import { platformLabel, streamerStatusMeta } from "../lib/labels";
 
 type Streamer = {
   id: number;
@@ -71,9 +74,10 @@ function StreamerActions({
 
 export function StreamersPage() {
   const qc = useQueryClient();
-  const { data: streamers = [] } = useQuery({
+  const { data: streamers = [], isLoading, isError } = useQuery({
     queryKey: ["streamers"],
     queryFn: () => api<Streamer[]>("/streamers"),
+    refetchInterval: 10_000,
   });
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -201,59 +205,48 @@ export function StreamersPage() {
   const statusExtra = (id: number) => rowUi[id];
 
   return (
-    <div>
-      <h1 className="text-2xl font-semibold mb-4">主播管理</h1>
-      <div className="flex flex-wrap gap-2 mb-3">
-        <Button
-          type="button"
-          variant="ghost"
-          className="min-h-11"
-          disabled={importConfig.isPending}
-          onClick={() => importConfig.mutate()}
-        >
-          {importConfig.isPending ? "恢复中…" : "从 URL_config 恢复主播"}
-        </Button>
-      </div>
+    <div className="page-shell">
+      <PageHeader
+        title="直播监控"
+        description="添加抖音或快手直播间后，录制进程按配置监测。开始、停止和删除都会写回现有接口。"
+        actions={
+          <Button type="button" variant="outline" className="min-h-11" disabled={importConfig.isPending} onClick={() => importConfig.mutate()}>
+            {importConfig.isPending ? "恢复中…" : "从配置恢复"}
+          </Button>
+        }
+      />
       {formError && (
-        <p className="mb-3 text-sm text-red-600 dark:text-red-400 break-all" role="alert">
+        <p className="mb-3 text-sm text-red-600 break-all surface-card px-3 py-2" role="alert">
           {formError}
         </p>
       )}
-      <form onSubmit={onAdd} className="flex flex-wrap gap-2 mb-6">
-        <input
-          className="border border-border rounded-md px-3 py-2 min-h-11 text-base"
-          placeholder="名称"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <input
-          className="border border-border rounded-md px-3 py-2 flex-1 min-w-[200px] min-h-11 text-base"
-          placeholder="直播间 URL（快手可填短链或纯数字快手号）"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-        />
-        <select
-          className="border border-border rounded-md px-3 py-2 min-h-11 text-base"
-          value={platform}
-          onChange={(e) => setPlatform(e.target.value)}
-        >
-          <option value="douyin">抖音</option>
-          <option value="kuaishou">快手</option>
-        </select>
-        <Button type="submit" className="min-h-11">
-          添加
-        </Button>
-      </form>
+      <Panel className="mb-4">
+        <form onSubmit={onAdd} className="grid gap-2 md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_8rem_auto]">
+          <input className="field" placeholder="名称" value={name} onChange={(e) => setName(e.target.value)} required />
+          <input className="field" placeholder="直播间 URL，快手可填短链或快手号" value={url} onChange={(e) => setUrl(e.target.value)} required />
+          <select className="field" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+            <option value="douyin">抖音</option>
+            <option value="kuaishou">快手</option>
+          </select>
+          <Button type="submit" className="min-h-11" disabled={create.isPending}>
+            {create.isPending ? "添加中…" : "添加"}
+          </Button>
+        </form>
+      </Panel>
 
-      <div className="hidden md:block overflow-x-auto">
-        <table className="w-full text-sm border border-border rounded-lg overflow-hidden min-w-[640px]">
-          <thead className="bg-muted">
+      {isLoading && <p className="text-sm text-muted-foreground mb-3">加载中…</p>}
+      {isError && <p className="text-sm text-red-600 mb-3">主播列表加载失败</p>}
+      {!isLoading && streamers.length === 0 && <EmptyState title="还没有主播">在上方添加直播间，或从录制配置恢复。</EmptyState>}
+
+      {streamers.length > 0 && <div className="hidden md:block overflow-x-auto surface-card">
+        <table className="w-full text-sm min-w-[720px]">
+          <thead className="text-muted-foreground border-b border-border">
             <tr>
-              <th className="text-left p-2">名称</th>
-              <th className="text-left p-2">平台</th>
-              <th className="text-left p-2">链接</th>
-              <th className="text-left p-2">状态</th>
-              <th className="p-2 text-right">操作</th>
+              <th className="text-left font-medium p-3">名称</th>
+              <th className="text-left font-medium p-3">平台</th>
+              <th className="text-left font-medium p-3">链接</th>
+              <th className="text-left font-medium p-3">状态</th>
+              <th className="p-3 text-right font-medium">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -262,14 +255,14 @@ export function StreamersPage() {
               return (
                 <tr key={s.id} className="border-t border-border">
                   <td className="p-2">{s.name}</td>
-                  <td className="p-2">{s.platform}</td>
-                  <td className="p-2 max-w-[200px] truncate" title={s.url}>
+                  <td className="p-2">{platformLabel(s.platform)}</td>
+                  <td className="p-2 max-w-[220px] truncate" title={s.url}>
                     {s.url || "—"}
                   </td>
                   <td className="p-2">
-                    <div>
-                      {s.status}
-                      {!s.enabled && <span className="text-muted-foreground text-xs"> · 未监测</span>}
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Badge tone={streamerStatusMeta(s.status).tone}>{streamerStatusMeta(s.status).label}</Badge>
+                      {!s.enabled && <span className="text-muted-foreground text-xs">未监测</span>}
                     </div>
                     {ui?.label && (
                       <div
@@ -300,15 +293,18 @@ export function StreamersPage() {
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
 
-      <ul className="md:hidden space-y-3">
+      {streamers.length > 0 && <ul className="md:hidden space-y-3">
         {streamers.map((s) => {
           const ui = statusExtra(s.id);
           return (
-            <li key={s.id} className="border border-border rounded-lg p-3">
-              <p className="font-medium">{s.name}</p>
-              <p className="text-xs text-muted-foreground break-all">{s.platform} · {s.status}{!s.enabled ? " · 未监测" : ""}</p>
+            <li key={s.id} className="surface-card p-3">
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-medium">{s.name}</p>
+                <Badge tone={streamerStatusMeta(s.status).tone}>{streamerStatusMeta(s.status).label}</Badge>
+              </div>
+              <p className="text-xs text-muted-foreground break-all mt-1">{platformLabel(s.platform)}{!s.enabled ? " · 未监测" : ""}</p>
               <p className="text-xs mt-1 break-all text-muted-foreground">{s.url}</p>
               {ui?.label && (
                 <p
@@ -330,7 +326,7 @@ export function StreamersPage() {
             </li>
           );
         })}
-      </ul>
+      </ul>}
 
       <Sheet
         open={editOpen}
@@ -345,7 +341,7 @@ export function StreamersPage() {
             <label className="block text-sm">
               名称
               <input
-                className="mt-1 w-full border border-border rounded-md px-3 py-2 min-h-11 text-base"
+                className="field mt-1"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 required
@@ -354,7 +350,7 @@ export function StreamersPage() {
             <label className="block text-sm">
               直播间 URL
               <input
-                className="mt-1 w-full border border-border rounded-md px-3 py-2 min-h-11 text-base"
+                className="field mt-1"
                 value={editUrl}
                 onChange={(e) => setEditUrl(e.target.value)}
                 required
@@ -363,7 +359,7 @@ export function StreamersPage() {
             <label className="block text-sm">
               平台
               <select
-                className="mt-1 w-full border border-border rounded-md px-3 py-2 min-h-11 text-base"
+                className="field mt-1"
                 value={editPlatform}
                 onChange={(e) => setEditPlatform(e.target.value)}
               >

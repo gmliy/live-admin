@@ -22,13 +22,13 @@ export function Sheet({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true">
-      <button type="button" className="absolute inset-0 bg-black/50" aria-label="关闭" onClick={onClose} />
+      <button type="button" className="absolute inset-0 bg-black/40" aria-label="关闭" onClick={onClose} />
       <div
         className={cn(
-          "absolute bg-card border border-border shadow-lg max-h-[85vh] overflow-auto",
+          "absolute bg-card border border-border max-h-[85vh] overflow-auto",
           side === "bottom"
-            ? "left-0 right-0 bottom-0 rounded-t-xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
-            : "left-0 top-0 bottom-0 w-[min(100%,20rem)] p-4"
+            ? "left-0 right-0 bottom-0 rounded-t-[12px] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            : "left-0 top-0 bottom-0 w-[min(100%,18rem)] p-3"
         )}
       >
         {children}

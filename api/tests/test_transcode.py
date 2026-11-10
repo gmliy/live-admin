@@ -23,7 +23,16 @@ def test_remux_ts_to_mp4(tmp_path, monkeypatch):
             "-f",
             "lavfi",
             "-i",
-            "color=c=black:s=64x64:d=0.1",
+            "color=c=black:s=64x64:d=0.2",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono",
+            "-shortest",
+            "-c:v",
+            "mpeg2video",
+            "-c:a",
+            "aac",
             "-f",
             "mpegts",
             str(ts),
@@ -38,6 +47,29 @@ def test_remux_ts_to_mp4(tmp_path, monkeypatch):
     assert out.suffix == ".mp4"
     assert out.is_file()
     assert not ts.exists()
+
+
+def test_remux_keeps_ts_if_it_grows_during_convert(tmp_path, monkeypatch):
+    from app.services import transcode
+
+    ts = tmp_path / "live.ts"
+    ts.write_bytes(b"\x00" * 1024)
+    mp4 = ts.with_suffix(".mp4")
+
+    class _Result:
+        returncode = 0
+
+    def grow_then_ok(cmd, **kwargs):
+        with ts.open("ab") as f:
+            f.write(b"more-bytes")
+        mp4.write_bytes(b"partial-mp4")
+        return _Result()
+
+    monkeypatch.setattr(transcode.subprocess, "run", grow_then_ok)
+    assert transcode.remux_ts_to_mp4(ts, delete_ts=True) is None
+    assert ts.is_file()
+    assert ts.stat().st_size > 1024
+    assert not mp4.exists()
 
 
 @pytest.mark.asyncio

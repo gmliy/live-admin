@@ -11,6 +11,7 @@ type Stats = {
   scanner_last_run?: string | null;
   scanner_last_error?: string | null;
   recordings_dir_file_count?: number;
+  recordings_in_progress_count?: number;
   recordings_dir?: string;
 };
 
@@ -25,7 +26,8 @@ export function DashboardPage() {
   const cards = [
     ["主播", data?.streamers ?? "—"],
     ["库内文件", data?.files ?? "—"],
-    ["磁盘媒体", data?.recordings_dir_file_count ?? "—"],
+    ["已完成媒体", data?.recordings_dir_file_count ?? "—"],
+    ["正在录制", data?.recordings_in_progress_count ?? "—"],
     ["待上传", data?.uploads_pending ?? "—"],
     ["上传失败", data?.uploads_failed ?? "—"],
     ["磁盘已用 (GB)", `${usedGb} / ${totalGb}`],

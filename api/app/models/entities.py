@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -88,7 +88,7 @@ class RecordingFile(Base):
     task_id: Mapped[int | None] = mapped_column(ForeignKey("recording_tasks.id"), nullable=True, index=True)
     streamer_id: Mapped[int | None] = mapped_column(ForeignKey("streamers.id"), nullable=True, index=True)
     path: Mapped[str] = mapped_column(String(1024))
-    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
     storage_location: Mapped[StorageLocation] = mapped_column(
         Enum(StorageLocation), default=StorageLocation.local
@@ -113,8 +113,8 @@ class UploadJob(Base):
     retry_count: Mapped[int] = mapped_column(Integer, default=0)
     user_initiated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    bytes_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    bytes_uploaded: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bytes_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    bytes_uploaded: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

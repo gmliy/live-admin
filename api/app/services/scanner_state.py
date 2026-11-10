@@ -23,11 +23,15 @@ class ScannerState:
 state = ScannerState()
 
 
-def count_media_files_on_disk() -> int:
-    from app.services.scanner import MEDIA_EXTENSIONS, iter_media_paths
+def disk_media_counts() -> dict[str, int]:
+    from app.services.scanner import inventory_media_files
 
-    root = get_settings().recordings_dir
-    return sum(1 for _ in iter_media_paths(root))
+    return inventory_media_files(get_settings().recordings_dir)
+
+
+def count_media_files_on_disk() -> int:
+    """Finished media that belongs in the file library, not live segments."""
+    return disk_media_counts()["ready"]
 
 
 async def run_full_scan(db: AsyncSession) -> int:

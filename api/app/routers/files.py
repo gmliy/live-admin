@@ -31,7 +31,8 @@ from app.services.r2_playback import (
     r2_object_exists,
     try_presign_recording,
 )
-from app.services.scanner_state import count_media_files_on_disk, run_full_scan, state as scanner_state
+from app.services.scanner import local_media_present
+from app.services.scanner_state import disk_media_counts, run_full_scan, state as scanner_state
 from app.services.upload import enqueue_upload, process_pending_uploads
 
 router = APIRouter(prefix="/files", tags=["files"])
@@ -68,17 +69,24 @@ class RescanOut(BaseModel):
     scanner_last_error: str | None
     recordings_dir: str
     recordings_dir_file_count: int
+    recordings_in_progress_count: int = 0
 
 
-@router.get("/scanner-status")
-async def scanner_status(_: User = Depends(get_current_user)):
+def _scanner_payload() -> dict:
     s = scanner_state
+    counts = disk_media_counts()
     return {
         "scanner_last_run": s.last_run.isoformat() if s.last_run else None,
         "scanner_last_error": s.last_error,
         "recordings_dir": s.recordings_dir or get_settings().recordings_dir,
-        "recordings_dir_file_count": count_media_files_on_disk(),
+        "recordings_dir_file_count": counts["ready"],
+        "recordings_in_progress_count": counts["recording"],
     }
+
+
+@router.get("/scanner-status")
+async def scanner_status(_: User = Depends(get_current_user)):
+    return _scanner_payload()
 
 
 async def _process_upload_queue_once() -> None:
@@ -121,12 +129,14 @@ async def rescan_files(
     _: User = Depends(get_current_user),
 ):
     n = await run_full_scan(db)
+    payload = _scanner_payload()
     return RescanOut(
         ingested=n,
-        scanner_last_run=scanner_state.last_run.isoformat() if scanner_state.last_run else None,
-        scanner_last_error=scanner_state.last_error,
-        recordings_dir=scanner_state.recordings_dir or get_settings().recordings_dir,
-        recordings_dir_file_count=count_media_files_on_disk(),
+        scanner_last_run=payload["scanner_last_run"],
+        scanner_last_error=payload["scanner_last_error"],
+        recordings_dir=payload["recordings_dir"],
+        recordings_dir_file_count=payload["recordings_dir_file_count"],
+        recordings_in_progress_count=payload["recordings_in_progress_count"],
     )
 
 
@@ -191,6 +201,13 @@ async def list_files(
             return True
         return not (mp4_disk.is_file() and mp4_disk.stat().st_size > 0)
 
+    def row_visible(rec: RecordingFile) -> bool:
+        if not hide_ts_duplicate(rec):
+            return False
+        if rec.storage_location == StorageLocation.local and not local_media_present(rec.path, root):
+            return False
+        return True
+
     return [
         {
             "id": f.id,
@@ -206,7 +223,7 @@ async def list_files(
             "created_at": f.created_at,
         }
         for f in files
-        if hide_ts_duplicate(f)
+        if row_visible(f)
     ]
 
 

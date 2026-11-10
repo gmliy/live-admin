@@ -4,18 +4,17 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import RecordingFile, Streamer
+from app.models import RecordingFile, Streamer, UploadJob
 from app.models.entities import StorageLocation
 from app.services.events import publish
 logger = logging.getLogger("live_admin.scanner")
 
 MEDIA_EXTENSIONS = frozenset({".ts", ".mp4", ".mkv", ".flv", ".m4a"})
-FINALIZED_EXTENSIONS = frozenset({".mp4", ".mkv", ".flv", ".m4a"})
 
 _watching: dict[str, tuple[int, float]] = {}
 
@@ -31,6 +30,51 @@ def iter_media_paths(recordings_dir: str):
     for path in root.rglob("*"):
         if path.is_file() and path.suffix.lower() in MEDIA_EXTENSIONS:
             yield path
+
+
+def inventory_media_files(recordings_dir: str, *, idle_seconds: float | None = None) -> dict[str, int]:
+    """Split on-disk media into library files, live segments, and duplicate ts.
+
+    A segment still being written, and a .ts that already has an .mp4 beside it,
+    are not separate file-library entries.
+    """
+    if idle_seconds is None:
+        idle_seconds = float(get_settings().seal_idle_seconds)
+    ready = recording = duplicate = 0
+    now = time.time()
+    for path in iter_media_paths(recordings_dir):
+        if _skip_ts_if_mp4_sibling(path):
+            duplicate += 1
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if st.st_size <= 0 or (idle_seconds > 0 and now - st.st_mtime < idle_seconds):
+            recording += 1
+            continue
+        ready += 1
+    return {"ready": ready, "recording": recording, "duplicate": duplicate}
+
+
+def local_media_present(db_path: str, root: Path) -> bool:
+    candidate = Path(db_path)
+    if not candidate.is_absolute():
+        candidate = (root / candidate).resolve()
+    else:
+        candidate = candidate.resolve()
+    try:
+        candidate.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    if candidate.is_file() and candidate.stat().st_size > 0:
+        return True
+    alt = None
+    if candidate.suffix.lower() == ".ts":
+        alt = candidate.with_suffix(".mp4")
+    elif candidate.suffix.lower() == ".mp4":
+        alt = candidate.with_suffix(".ts")
+    return bool(alt and alt.is_file() and alt.stat().st_size > 0)
 
 
 def _sha256(path: Path) -> str:
@@ -75,15 +119,19 @@ def scan_growth(path: Path, seal_idle: float) -> bool:
 
 
 def is_sealed_for_ingest(path: Path, seal_idle: float) -> bool:
-    ext = path.suffix.lower()
+    """Seal only after the file stops growing.
+
+    mp4/mkv/flv used to be treated as finished as soon as they were non-empty.
+    A segment still being written (or remuxed) was then ingested, replaced, or
+    deleted, so the rest of that recording never landed on disk.
+    """
     if _skip_ts_if_mp4_sibling(path):
         return False
-    if ext in FINALIZED_EXTENSIONS:
-        try:
-            st = path.stat()
-        except OSError:
+    try:
+        if path.stat().st_size <= 0:
             return False
-        return st.st_size > 0
+    except OSError:
+        return False
     return scan_growth(path, seal_idle)
 
 
@@ -188,6 +236,31 @@ async def ingest_paths(db: AsyncSession, paths: list[str]) -> int:
     return ingested
 
 
+async def prune_missing_local_files(db: AsyncSession) -> int:
+    """Drop library rows whose local file is gone.
+
+    Skipped when the recordings directory itself is empty, so a missing mount
+    cannot wipe the library.
+    """
+    settings = get_settings()
+    root = Path(settings.recordings_dir).resolve()
+    if not root.is_dir() or not any(iter_media_paths(str(root))):
+        return 0
+    result = await db.execute(
+        select(RecordingFile).where(RecordingFile.storage_location == StorageLocation.local)
+    )
+    doomed = [rec for rec in result.scalars() if not local_media_present(rec.path, root)]
+    if not doomed:
+        return 0
+    ids = [rec.id for rec in doomed]
+    await db.execute(delete(UploadJob).where(UploadJob.file_id.in_(ids)))
+    for rec in doomed:
+        await db.delete(rec)
+    await db.commit()
+    logger.info("pruned missing local recordings=%d", len(doomed))
+    return len(doomed)
+
+
 async def ingest_sealed_files(db: AsyncSession) -> int:
     from app.services.dedupe_files import dedupe_recording_files
 
@@ -196,6 +269,10 @@ async def ingest_sealed_files(db: AsyncSession) -> int:
     if not root.exists():
         logger.warning("recordings dir missing: %s", root)
         return 0
+    try:
+        await prune_missing_local_files(db)
+    except Exception:
+        logger.exception("prune missing recordings failed")
     try:
         await dedupe_recording_files(db)
     except Exception:
@@ -214,7 +291,7 @@ async def ingest_sealed_files(db: AsyncSession) -> int:
                 ingested += 1
         except Exception:
             logger.exception("ingest failed for %s", path.name)
-            raise
+            continue
     if ingested:
         await db.commit()
     return ingested

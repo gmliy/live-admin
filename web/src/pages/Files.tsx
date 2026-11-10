@@ -27,6 +27,7 @@ type ScannerStatus = {
   scanner_last_error: string | null;
   recordings_dir: string;
   recordings_dir_file_count: number;
+  recordings_in_progress_count?: number;
 };
 
 export function FilesPage() {
@@ -290,7 +291,8 @@ export function FilesPage() {
 
       {scanner && (
         <p className="text-xs text-muted-foreground mb-3 break-all">
-          扫描目录：{scanner.recordings_dir} · 磁盘媒体文件 {scanner.recordings_dir_file_count} 个 · 最近扫描{" "}
+          扫描目录：{scanner.recordings_dir} · 已完成 {scanner.recordings_dir_file_count} 个 · 正在录制{" "}
+          {scanner.recordings_in_progress_count ?? 0} 个（未写入文件库） · 最近扫描{" "}
           {scanner.scanner_last_run ? new Date(scanner.scanner_last_run).toLocaleString("zh-CN") : "尚无"}
           {scanner.scanner_last_error && (
             <span className="text-red-500 block">最近错误：{scanner.scanner_last_error}</span>

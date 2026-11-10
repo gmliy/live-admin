@@ -76,6 +76,10 @@ def remux_ts_to_mp4(ts_path: Path, *, delete_ts: bool = True) -> Path | None:
     if not ts_path.is_file() or ts_path.stat().st_size < 512:
         return None
     try:
+        before = ts_path.stat()
+    except OSError:
+        return None
+    try:
         subprocess.run(
             [
                 "ffmpeg",
@@ -105,6 +109,15 @@ def remux_ts_to_mp4(ts_path: Path, *, delete_ts: bool = True) -> Path | None:
         logger.warning("ts->mp4 remux failed %s: %s", ts_path.name, exc)
         return None
     if not mp4.is_file() or mp4.stat().st_size == 0:
+        return None
+    try:
+        after = ts_path.stat()
+    except OSError:
+        after = None
+    # Recorder was still appending. Drop the partial mp4 and keep the .ts.
+    if after is None or after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns:
+        logger.warning("ts still growing, skip remux %s", ts_path.name)
+        mp4.unlink(missing_ok=True)
         return None
     if delete_ts:
         ts_path.unlink(missing_ok=True)

@@ -16,6 +16,7 @@ async def test_scan_mp4_under_douyin_folder(tmp_path, monkeypatch):
     mp4.write_bytes(b"x" * 200)
 
     monkeypatch.setenv("RECORDINGS_DIR", str(root))
+    monkeypatch.setenv("SEAL_IDLE_SECONDS", "0")
     get_settings.cache_clear()
     clear_watch_state()
 
@@ -24,6 +25,7 @@ async def test_scan_mp4_under_douyin_folder(tmp_path, monkeypatch):
         await db.commit()
 
     async with async_session() as db:
+        assert await ingest_sealed_files(db) == 0
         assert await ingest_sealed_files(db) == 1
         assert await ingest_sealed_files(db) == 0
 
@@ -47,6 +49,7 @@ async def test_skip_ts_when_mp4_exists(tmp_path, monkeypatch):
     clear_watch_state()
 
     async with async_session() as db:
+        assert await ingest_sealed_files(db) == 0
         n = await ingest_sealed_files(db)
         assert n == 1
         from sqlalchemy import select

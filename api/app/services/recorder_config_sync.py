@@ -162,21 +162,13 @@ async def sync_recorder_cookies(db: AsyncSession) -> dict[str, object]:
 
 
 def kuaishou_cookie_looks_logged_in(cookie: str) -> bool:
-    """Login cookies are usually long and include session tokens, not only did=."""
+    """Match cookie-browser login detection; guest did/clientid strings are not logged in."""
+    from app.services.cookie_browser import kuaishou_browser_login_ready
+
     c = (cookie or "").strip()
-    if len(c) < 400:
+    if len(c) < 80:
         return False
-    markers = (
-        "passToken=",
-        "kws=",
-        "clientid=",
-        "userId=",
-        "token=",
-        "kuaishou.server.web_st",
-        "kpn=",
-        "client_key=",
-    )
-    return any(m in c for m in markers)
+    return kuaishou_browser_login_ready(c)
 
 
 async def cookie_status(db: AsyncSession) -> dict[str, object]:

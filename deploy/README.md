@@ -1,6 +1,7 @@
 # 在已有 nginx（Drupal）旁部署 Live Admin
 
-> 全新服务器请先按 **[INSTALL.md](INSTALL.md)** 完成第 0～5 步，再回到本节配置 nginx（第 6 步方案 A）。
+> **全新服务器**：请直接跟 **[INSTALL.md](INSTALL.md)** 从「拉取代码」做到检查清单，再视需要回到本节 nginx 细节。  
+> 本节侧重：**已有 nginx 占 80/443** 时与 Drupal 等站点共存。
 
 宿主机 **80/443 已由 nginx 用于 Drupal**，不要启动本项目的 Caddy。容器只监听回环地址，由 nginx 反代 `s.gitxx.xyz`（域名可改）。
 

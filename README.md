@@ -2,7 +2,7 @@
 
 基于 [DouyinLiveRecorder](DouyinLiveRecorder/) 的单管理员直播录制后台：**主播配置**、本地入库、**手动上传 Cloudflare R2**、Web 管理（简约 UI）。
 
-> **新服务器从零安装（逐步操作）**：**[deploy/INSTALL.md](deploy/INSTALL.md)**  
+> **新服务器从零安装（克隆仓库 → Docker → 域名 → Cookie → tmux 录制）**：**[deploy/INSTALL.md](deploy/INSTALL.md)**（含架构图、`.env` 说明、检查清单、海外录快手）  
 > 命令速查：**[deploy/QUICKSTART.md](deploy/QUICKSTART.md)**
 
 示例生产域名：**https://s.gitxx.xyz**（可自行替换）。

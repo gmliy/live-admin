@@ -26,7 +26,8 @@ _LAUNCH_ARGS = (
 
 
 def kuaishou_profile_dir() -> str:
-    path = "/recorder/config/kuaishou-profile"
+    """Persistent Chromium profile for QR login only (not shared with recorder)."""
+    path = "/recorder/config/kuaishou-login-profile"
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -92,8 +93,8 @@ def douyin_cookie_looks_logged_in(cookie: str) -> bool:
 
 
 def kuaishou_browser_login_ready(cookie: str) -> bool:
-    """Guest visits already set clientid/kpn/kwssectoken. Require a real session name."""
-    for name in ("passToken", "userId", "bUserId", "kuaishou.server.web_st", "kuaishou.server.web_ph"):
+    """Guest cookies may include passToken/kwssectoken; require an account session marker."""
+    for name in ("userId", "bUserId", "kuaishou.server.web_st", "kuaishou.server.web_ph"):
         if _cookie_value(cookie, name):
             return True
     return False
@@ -164,11 +165,15 @@ def login_ready(platform: str, cookie: str) -> bool:
     return False
 
 
+_OPEN_TIMEOUT_SECONDS = 120
+
+
 class CookieBrowser:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._io = asyncio.Lock()
         self._generation = 0
+        self._open_task: asyncio.Task | None = None
         self._playwright = None
         self._browser = None
         self._context = None
@@ -197,7 +202,7 @@ class CookieBrowser:
         async with self._lock:
             self._generation += 1
             generation = self._generation
-            await self._close_unlocked()
+            await self._cancel_open_task_unlocked()
             self.platform = platform
             self.phase = "opening"
             self.message = "正在打开直播间" if room_url else f"正在打开{spec.label}登录页"
@@ -207,7 +212,7 @@ class CookieBrowser:
             self._slider_held = False
             self._slider_pos = None
             self._touch()
-        asyncio.create_task(self._open(spec, generation, room_url, cookie_header))
+        self._open_task = asyncio.create_task(self._open(spec, generation, room_url, cookie_header))
         return await self.status(include_screenshot=False)
 
     async def open_room(self, platform: str, url: str, cookie_header: str = "") -> dict:
@@ -252,6 +257,32 @@ class CookieBrowser:
                     self.message = "打开直播间失败"
 
     async def _open(self, spec: PlatformLogin, generation: int, room_url: str = "", cookie_header: str = "") -> None:
+        try:
+            await asyncio.wait_for(
+                self._open_unlocked(spec, generation, room_url, cookie_header),
+                timeout=_OPEN_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.error("cookie browser open timed out platform=%s", spec.key)
+            async with self._lock:
+                if generation == self._generation:
+                    self.phase = "error"
+                    self.error = "打开登录页超时"
+                    self.message = "打开登录页超时，请点「关闭浏览器」后重试。"
+                    await self._close_unlocked()
+        except asyncio.CancelledError:
+            async with self._lock:
+                await self._close_unlocked()
+            raise
+        finally:
+            async with self._lock:
+                task = self._open_task
+                if task is not None and task.done():
+                    self._open_task = None
+
+    async def _open_unlocked(
+        self, spec: PlatformLogin, generation: int, room_url: str = "", cookie_header: str = ""
+    ) -> None:
         playwright = browser = context = page = None
         async with self._io:
             try:
@@ -277,9 +308,10 @@ class CookieBrowser:
                 await context.add_init_script(
                     "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
                 )
-                seeded = _playwright_cookies(cookie_header, "." + spec.domains[0])
-                if seeded:
-                    await context.add_cookies(seeded)
+                if cookie_header.strip() and login_ready(spec.key, cookie_header):
+                    seeded = _playwright_cookies(cookie_header, "." + spec.domains[0])
+                    if seeded:
+                        await context.add_cookies(seeded)
                 await page.goto(room_url or spec.start_url, wait_until="domcontentloaded", timeout=45000)
                 await page.wait_for_timeout(1200)
                 if not room_url:
@@ -478,7 +510,7 @@ class CookieBrowser:
                 pass
         async with self._lock:
             self._generation += 1
-            await self._close_unlocked()
+            await self._cancel_open_task_unlocked()
             self.phase = "idle"
             self.message = "浏览器已关闭"
             self.platform = None
@@ -534,6 +566,18 @@ class CookieBrowser:
                     return
             except Exception:
                 continue
+
+    async def _cancel_open_task_unlocked(self) -> None:
+        task = self._open_task
+        self._open_task = None
+        if task and not task.done():
+            task.cancel()
+        await self._close_unlocked()
+        if task and not task.done():
+            try:
+                await asyncio.wait_for(task, timeout=8)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
 
     async def _close_unlocked(self) -> None:
         playwright, browser = self._playwright, self._browser

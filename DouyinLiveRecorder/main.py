@@ -612,18 +612,39 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                         platform = '快手直播'
                         with semaphore:
                             ks_cookie = read_config_value(config, 'Cookie', '快手cookie', '') or ks_cookie
-                            json_data = asyncio.run(spider.get_kuaishou_stream_via_share(
-                                url=record_url,
-                                proxy_addr=proxy_address,
-                                cookies=ks_cookie))
-                            if json_data and json_data.get("rate_limited"):
-                                logger.warning("快手取地址被限流，稍后再试：{}", json_data.get("anchor_name"))
-                            elif not json_data or not (json_data.get("flv_url_list") or json_data.get("m3u8_url_list")):
+                            ks_login = ks_cookie and any(
+                                marker in ks_cookie
+                                for marker in ("userId=", "bUserId=", "kuaishou.server.web_st=")
+                            )
+
+                            def _ks_has_play_urls(data):
+                                return bool(
+                                    data
+                                    and (data.get("flv_url_list") or data.get("m3u8_url_list"))
+                                )
+
+                            json_data = None
+                            # Logged-in Cookie + live_api first (share API rate-limits overseas IPs hard).
+                            if ks_login:
+                                json_data = asyncio.run(spider.get_kuaishou_stream_data3(
+                                    url=record_url,
+                                    proxy_addr=proxy_address,
+                                    cookies=ks_cookie))
+                            if not _ks_has_play_urls(json_data):
+                                share = asyncio.run(spider.get_kuaishou_stream_via_share(
+                                    url=record_url,
+                                    proxy_addr=proxy_address,
+                                    cookies=ks_cookie))
+                                if share and share.get("rate_limited"):
+                                    logger.warning("快手取地址被限流，稍后再试：{}", share.get("anchor_name"))
+                                if _ks_has_play_urls(share):
+                                    json_data = share
+                            if not _ks_has_play_urls(json_data):
                                 alt = asyncio.run(spider.get_kuaishou_stream_data3(
                                     url=record_url,
                                     proxy_addr=proxy_address,
                                     cookies=ks_cookie))
-                                if alt and alt.get("flv_url_list"):
+                                if alt and (_ks_has_play_urls(alt) or json_data is None):
                                     json_data = alt
                             if not json_data:
                                 eid = record_url.rstrip('/').split('/u/')[-1].split('?')[0]

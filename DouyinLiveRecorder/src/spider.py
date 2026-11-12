@@ -458,7 +458,7 @@ async def get_kuaishou_stream_via_share(url: str, proxy_addr: OptionalStr = None
         "Content-Type": "application/json",
         "Origin": "https://livev.m.chenzhongtech.com",
         "Referer": f"https://livev.m.chenzhongtech.com/fw/live/{eid}",
-        "Cookie": f"did={did}",
+        "Cookie": (cookies or "").strip() or f"did={did}",
     }
     body = {"source": 6, "eid": eid, "shareMethod": "card", "clientType": "WEB_OUTSIDE_SHARE_H5"}
     api = "https://livev.m.chenzhongtech.com/rest/k/live/byUser?kpn=KUAISHOU&captchaToken="
@@ -563,6 +563,12 @@ async def get_kuaishou_stream_data3(url: str, proxy_addr: OptionalStr = None, co
         api = f"https://live.kuaishou.com/live_api/liveroom/livedetail?principalId={eid}"
         raw = await async_req(url=api, proxy_addr=proxy_addr, headers=headers)
         payload = json.loads(raw).get("data") or {}
+        if payload.get("result") == 400002 or payload.get("jsSdkUrl"):
+            print(
+                "快手 live_api 触发人机验证（海外/机房 IP 常见）。"
+                "请在 config.ini 为快手配置国内 HTTP 代理，或在后台设置对直播间完成滑块验证。"
+            )
+            return result
         author = payload.get("author") or {}
         name = (
             author.get("name")

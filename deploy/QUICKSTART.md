@@ -1,6 +1,6 @@
 # 部署速查（命令清单）
 
-**第一次装服务器请先看完整逐步说明 → [INSTALL.md](INSTALL.md)**（含 Docker、nginx、Cookie、录制、R2）。
+**第一次装服务器请先看 → [INSTALL.md](INSTALL.md)**（拉取 `git clone`、全部 `.env`、Docker 构建、nginx/Caddy、后台扫码 Cookie、宿主机 `main.py`、R2、更新与 [安装检查清单](INSTALL.md#安装完成检查清单)）。
 
 ## 最短路径（已熟悉环境时）
 

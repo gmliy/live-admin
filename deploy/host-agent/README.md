@@ -33,8 +33,10 @@ HOST_AGENT_URL=http://host.docker.internal:18765
 ## 手动安装 systemd（本仓库不执行 systemctl）
 
 ```bash
-sudo cp /root/live-admin/deploy/host-agent/live-admin-host-agent.service /etc/systemd/system/
-# 编辑 EnvironmentFile 或 Environment 中的 HOST_AGENT_TOKEN
+sudo cp /opt/live-admin/deploy/host-agent/live-admin-host-agent.service /etc/systemd/system/
+sudo sed -i 's|/root/live-admin|/opt/live-admin|g' /etc/systemd/system/live-admin-host-agent.service
+# 注意：.env 中 RECORDINGS_DIR=/data/recordings 为容器路径；
+# 若使用 EnvironmentFile 读取 .env，请确保 RECORDINGS_DIR 仍指向宿主机 /opt/live-admin/DouyinLiveRecorder/downloads
 sudo systemctl daemon-reload
 sudo systemctl enable --now live-admin-host-agent
 curl -sS http://127.0.0.1:18765/health

@@ -9,6 +9,7 @@ Create Date: 2026-11-07
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "001"
@@ -28,17 +29,17 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_users_username"), "users", ["username"], unique=True)
 
-    platform = sa.Enum("douyin", "kuaishou", name="platform")
-    streamer_status = sa.Enum("idle", "live", "recording", "error", name="streamerstatus")
-    task_status = sa.Enum("pending", "running", "stopped", "error", name="taskstatus")
-    storage_location = sa.Enum("local", "r2", "both", name="storagelocation")
-    upload_status = sa.Enum("pending", "uploading", "done", "failed", name="uploadstatus")
+    op.execute("DO $$ BEGIN CREATE TYPE platform AS ENUM ('douyin','kuaishou'); EXCEPTION WHEN duplicate_object THEN null; END $$;")
+    op.execute("DO $$ BEGIN CREATE TYPE streamerstatus AS ENUM ('idle','live','recording','error'); EXCEPTION WHEN duplicate_object THEN null; END $$;")
+    op.execute("DO $$ BEGIN CREATE TYPE taskstatus AS ENUM ('pending','running','stopped','error'); EXCEPTION WHEN duplicate_object THEN null; END $$;")
+    op.execute("DO $$ BEGIN CREATE TYPE storagelocation AS ENUM ('local','r2','both'); EXCEPTION WHEN duplicate_object THEN null; END $$;")
+    op.execute("DO $$ BEGIN CREATE TYPE uploadstatus AS ENUM ('pending','uploading','done','failed'); EXCEPTION WHEN duplicate_object THEN null; END $$;")
+    platform = postgresql.ENUM("douyin", "kuaishou", name="platform", create_type=False)
+    streamer_status = postgresql.ENUM("idle", "live", "recording", "error", name="streamerstatus", create_type=False)
+    task_status = postgresql.ENUM("pending", "running", "stopped", "error", name="taskstatus", create_type=False)
+    storage_location = postgresql.ENUM("local", "r2", "both", name="storagelocation", create_type=False)
+    upload_status = postgresql.ENUM("pending", "uploading", "done", "failed", name="uploadstatus", create_type=False)
 
-    platform.create(op.get_bind(), checkfirst=True)
-    streamer_status.create(op.get_bind(), checkfirst=True)
-    task_status.create(op.get_bind(), checkfirst=True)
-    storage_location.create(op.get_bind(), checkfirst=True)
-    upload_status.create(op.get_bind(), checkfirst=True)
 
     op.create_table(
         "streamers",
@@ -134,4 +135,4 @@ def downgrade() -> None:
     op.drop_table("streamers")
     op.drop_table("users")
     for name in ("uploadstatus", "storagelocation", "taskstatus", "streamerstatus", "platform"):
-        sa.Enum(name=name).drop(op.get_bind(), checkfirst=True)
+        postgresql.ENUM(name=name).drop(op.get_bind(), checkfirst=True)

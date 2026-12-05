@@ -23,7 +23,7 @@ pip install -r requirements.txt
 tmux new -s recorder -d 'cd /opt/live-admin/DouyinLiveRecorder && source .venv/bin/activate && python main.py'
 ```
 
-域名：见 [INSTALL.md 第 6 步](INSTALL.md#第-6-步配置域名与-https二选一) 或 [README.md](README.md)。
+域名：见 [INSTALL.md 第 8 节](INSTALL.md#8-域名与-https) 或 [README.md](../README.md)。
 
 ## 行为说明
 

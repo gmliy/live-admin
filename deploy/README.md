@@ -8,7 +8,7 @@
 ## 1. 准备环境变量
 
 ```bash
-cd /root/live-admin
+cd /opt/live-admin
 cp .env.example .env
 # 编辑 .env（数据库密码、JWT、ADMIN_PASSWORD、R2、SECRETS_ENCRYPTION_KEY 等）
 # CORS_ORIGINS 建议设为 https://s.gitxx.xyz
@@ -19,7 +19,7 @@ cp .env.example .env
 `docker-compose.override.yml` 会将 **api** 绑定 `127.0.0.1:8000`、**web** 绑定 `127.0.0.1:8081`。
 
 ```bash
-cd /root/live-admin
+cd /opt/live-admin
 docker compose config          # 校验合成配置
 docker compose up -d --build postgres api worker web
 # 录制在宿主机运行 DouyinLiveRecorder/main.py，见 deploy/host-recorder.md
@@ -50,7 +50,7 @@ curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8081/
 1. 复制站点配置：
 
    ```bash
-   sudo cp /root/live-admin/deploy/nginx/s.gitxx.xyz.conf /etc/nginx/sites-available/s.gitxx.xyz.conf
+   sudo cp /opt/live-admin/deploy/nginx/s.gitxx.xyz.conf /etc/nginx/sites-available/s.gitxx.xyz.conf
    sudo ln -sf /etc/nginx/sites-available/s.gitxx.xyz.conf /etc/nginx/sites-enabled/
    ```
 

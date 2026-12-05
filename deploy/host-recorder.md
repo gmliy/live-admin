@@ -16,20 +16,20 @@
 ## 用 tmux 启动录制
 
 ```bash
-cd /root/live-admin/DouyinLiveRecorder
+cd /opt/live-admin/DouyinLiveRecorder
 
 # 建议使用项目自带 venv
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-tmux new -s douyin-recorder
+tmux new -s recorder
 source .venv/bin/activate
-cd /root/live-admin/DouyinLiveRecorder
+cd /opt/live-admin/DouyinLiveRecorder
 python main.py
 ```
 
-分离会话：`Ctrl+b` 再按 `d`；恢复：`tmux attach -t douyin-recorder`。
+分离会话：`Ctrl+b` 再按 `d`；恢复：`tmux attach -t recorder`。
 
 停止录制：在 tmux 内 `Ctrl+C`，或使用项目 README 中的 `StopRecording.vbs`（Windows）；Linux 下以中断 `main.py` 为准。
 
@@ -57,12 +57,12 @@ python main.py
 2. **无需重启** `main.py`；通常 **数秒内到下一轮循环**（最多约一个「循环时间」间隔）会开始监测新链接。
 3. 点击「停止」→ 对应行被 **`#` 注释**，并调用宿主机 **host agent** 对该主播目录下的 `ffmpeg` 发 SIGINT（见 [host-agent/README.md](host-agent/README.md)），随后尝试入库。
 
-请保证宿主机 `main.py` 与容器挂载的是**同一** `DouyinLiveRecorder` 目录（`/root/live-admin/DouyinLiveRecorder`）。
+请保证宿主机 `main.py` 与容器挂载的是**同一** `DouyinLiveRecorder` 目录（`/opt/live-admin/DouyinLiveRecorder`）。
 
 ## 容器侧
 
 ```bash
-cd /root/live-admin
+cd /opt/live-admin
 docker compose up -d postgres api worker web
 # 不要启动 compose 的 recorder 服务（假录制器仅用于 pytest）
 ```
@@ -90,6 +90,6 @@ docker compose up -d postgres api worker web
 curl -sS http://127.0.0.1:8000/health
 
 # 添加主播后查看 ini 是否更新
-cat /root/live-admin/DouyinLiveRecorder/config/URL_config.ini
-grep 快手cookie /root/live-admin/DouyinLiveRecorder/config/config.ini | head -c 40
+cat /opt/live-admin/DouyinLiveRecorder/config/URL_config.ini
+grep 快手cookie /opt/live-admin/DouyinLiveRecorder/config/config.ini | head -c 40
 ```

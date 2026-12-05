@@ -1,15 +1,54 @@
-.venv/
-downloads/
-__pycache__/
+# Environment & secrets
 .env
-node_modules/
-dist/
-*.pyc
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.local
+
+# Databases
+pgdata/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+
+# Logs
+*.log
+logs/
+DouyinLiveRecorder/logs/
+
+# Python virtualenvs & caches
+.venv/
+venv/
+ENV/
+env/
+DouyinLiveRecorder/.venv/
+__pycache__/
+*.py[cod]
+*$py.class
 .pytest_cache/
 htmlcov/
-pgdata/
+.coverage
+.coverage.*
+
+# Frontend / Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Recorder runtime data & configs (contains cookies & streamer list)
+downloads/
 DouyinLiveRecorder/config/
 DouyinLiveRecorder/downloads/
-*.tsbuildinfo
-deploy/host-agent/lib/__pycache__/
-DouyinLiveRecorder/.venv/
+DouyinLiveRecorder/backup_config/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
